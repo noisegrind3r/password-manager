@@ -95,6 +95,81 @@ describe("ApiClient", () => {
     await expect(api.prelogin("a@example.com")).rejects.toBeInstanceOf(NetworkError);
   });
 
+  test("a request that never answers times out as a NetworkError", async () => {
+    const api = createApiClient({
+      baseUrl: env.server.baseUrl,
+      tokenStore: memoryTokenStore(),
+      timeoutMs: 50,
+      // ignores the abort signal entirely: the client must still give up
+      fetch: () => new Promise<Response>(() => {}),
+    });
+    const started = Date.now();
+    await expect(api.prelogin("a@example.com")).rejects.toBeInstanceOf(NetworkError);
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  test("passes an abort signal to fetch", async () => {
+    let signal: AbortSignal | null | undefined;
+    const api = createApiClient({
+      baseUrl: env.server.baseUrl,
+      tokenStore: memoryTokenStore(),
+      fetch: (input, init) => {
+        signal = init?.signal;
+        return fetch(input, init);
+      },
+    });
+    await api.prelogin("a@example.com");
+    expect(signal).toBeInstanceOf(AbortSignal);
+  });
+
+  test("drops a Retry-After header that is not a number of seconds", async () => {
+    const api = createApiClient({
+      baseUrl: env.server.baseUrl,
+      tokenStore: memoryTokenStore(),
+      fetch: async () =>
+        new Response(JSON.stringify({ status: 429, code: "rate_limited", title: "slow down" }), {
+          status: 429,
+          headers: { "retry-after": "Wed, 21 Oct 2026 07:28:00 GMT" },
+        }),
+    });
+    const error = (await api.prelogin("a@example.com").catch((e: unknown) => e)) as ApiError;
+    expect(error).toMatchObject({ status: 429, code: "rate_limited" });
+    expect("retryAfter" in error.extra).toBe(false);
+  });
+
+  test("logoutToken revokes the given token, not the stored one", async () => {
+    const { tokens, api } = await registerAndLogin();
+    const stored = tokens.get();
+    const pre = await api.prelogin("alice@example.com");
+    const { authKey } = deriveLoginKeys(
+      "correct horse battery staple 1",
+      pre.kdfSalt,
+      pre.kdfParams,
+    );
+    const other = await api.login({
+      email: "alice@example.com",
+      authKey,
+      deviceName: "Other",
+      deviceType: "web",
+    });
+    if (other.status !== "ok") throw new Error("expected ok");
+    await api.logoutToken(other.sessionToken);
+    expect(tokens.get()).toBe(stored);
+    await expect(api.account()).resolves.toMatchObject({ email: "alice@example.com" });
+    await expect(client(other.sessionToken).api.account()).rejects.toMatchObject({
+      code: "session_expired",
+    });
+  });
+
+  test("an ApiError does not expose the bearer token it was sent with", async () => {
+    const { api } = client("secret-bearer-token-123");
+    const error = (await api.account().catch((e: unknown) => e)) as ApiError;
+    expect(error).toBeInstanceOf(ApiError);
+    expect(JSON.stringify(error)).not.toContain("secret-bearer-token-123");
+    expect(JSON.stringify(error.extra)).not.toContain("secret-bearer-token-123");
+    expect(Object.keys(error).sort()).toEqual(["code", "extra", "name", "status"]);
+  });
+
   test("sends If-Match on item updates and returns the server conflict", async () => {
     const { api } = await registerAndLogin();
     const id = crypto.randomUUID();

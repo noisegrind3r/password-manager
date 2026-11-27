@@ -29,6 +29,7 @@ import type {
   UserSettings,
 } from "@pm/api";
 import { ApiError, NetworkError } from "./errors";
+import { requestTokens } from "./request-token";
 import type { TokenStore } from "./token-store";
 
 export type ApiClientOptions = {
@@ -36,9 +37,19 @@ export type ApiClientOptions = {
   baseUrl: string;
   tokenStore: TokenStore;
   fetch?: typeof fetch;
+  /** Gives up on a request (including reading its body) after this long; default 30 s. */
+  timeoutMs?: number;
 };
 
-type RequestOptions = { body?: unknown; headers?: Record<string, string>; auth?: boolean };
+type RequestOptions = {
+  body?: unknown;
+  headers?: Record<string, string>;
+  auth?: boolean;
+  /** Sends this token instead of the stored one. */
+  token?: string;
+};
+
+const DEFAULT_TIMEOUT_MS = 30_000;
 
 const PROBLEM_FIELDS = new Set(["type", "title", "status", "code"]);
 const id = (value: string) => encodeURIComponent(value);
@@ -47,23 +58,34 @@ export type ApiClient = ReturnType<typeof createApiClient>;
 
 export function createApiClient(options: ApiClientOptions) {
   const doFetch = options.fetch ?? ((input, init) => fetch(input, init));
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   async function request<T>(method: string, path: string, init: RequestOptions = {}): Promise<T> {
     const headers: Record<string, string> = { ...init.headers };
     if (init.body !== undefined) headers["content-type"] = "application/json";
-    const token = options.tokenStore.get();
-    if (token && init.auth !== false) headers.authorization = `Bearer ${token}`;
+    const token = init.auth === false ? null : (init.token ?? options.tokenStore.get());
+    if (token) headers.authorization = `Bearer ${token}`;
 
+    const signal = AbortSignal.timeout(timeoutMs);
+    // Raced as well as passed to fetch, so a fetch that ignores the signal still cannot hang us.
+    const aborted = new Promise<never>((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+    aborted.catch(() => {});
     let response: Response;
     let text: string;
     try {
-      response = await doFetch(`${options.baseUrl}${path}`, {
-        method,
-        headers,
-        body: init.body === undefined ? undefined : JSON.stringify(init.body),
-      });
+      response = await Promise.race([
+        doFetch(`${options.baseUrl}${path}`, {
+          method,
+          headers,
+          body: init.body === undefined ? undefined : JSON.stringify(init.body),
+          signal,
+        }),
+        aborted,
+      ]);
       // the body read can fail too (connection dropped mid-body), so it stays inside the try
-      text = await response.text();
+      text = await Promise.race([response.text(), aborted]);
     } catch (cause) {
       throw new NetworkError(cause);
     }
@@ -85,7 +107,9 @@ export function createApiClient(options: ApiClientOptions) {
         if (!PROBLEM_FIELDS.has(key)) extra[key] = value;
       }
       const retryAfter = response.headers.get("retry-after");
-      if (retryAfter !== null) extra.retryAfter = Number(retryAfter);
+      // only the delay-seconds form is exposed; an HTTP-date or garbage is dropped
+      const retrySeconds = retryAfter === null ? Number.NaN : Number(retryAfter);
+      if (Number.isFinite(retrySeconds)) extra.retryAfter = retrySeconds;
       const code = (
         typeof problem.code === "string" ? problem.code : "internal_error"
       ) as ErrorCode;
@@ -94,7 +118,9 @@ export function createApiClient(options: ApiClientOptions) {
       if (code === "session_expired" && token && options.tokenStore.get() === token) {
         options.tokenStore.set(null);
       }
-      throw new ApiError(response.status, code, title, extra);
+      const error = new ApiError(response.status, code, title, extra);
+      requestTokens.set(error, token);
+      throw error;
     }
     return data as T;
   }
@@ -112,6 +138,8 @@ export function createApiClient(options: ApiClientOptions) {
 
     // session and account
     logout: () => request<void>("POST", "/auth/logout"),
+    /** Revokes a specific session token (e.g. one from a superseded sign-in) without storing it. */
+    logoutToken: (token: string) => request<void>("POST", "/auth/logout", { token }),
     reauth: (authKey: string) =>
       request<ReauthResponse>("POST", "/account/reauth", { body: { authKey } }),
     reauthTwoFactor: (body: TwoFactorRequest) =>
