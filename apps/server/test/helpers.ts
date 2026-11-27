@@ -8,6 +8,7 @@ import type { Config } from "../src/config";
 import { createDb, type Db } from "../src/db/client";
 import { createInvite } from "../src/invites";
 import { totpCode, totpStep } from "../src/security/totp";
+import { SoftAuthenticator } from "./soft-authenticator";
 
 export class TestClock {
   current = new Date("2026-06-01T12:00:00.000Z");
@@ -191,4 +192,26 @@ export async function startTwoFactorLogin(
   const result = await login(env, user.email, user.authKey);
   if (result.status !== "two_factor_required") throw new Error("expected a 2FA challenge");
   return result;
+}
+
+export async function registerAuthenticator(
+  env: TestEnv,
+  user: TestUser,
+  name = "YubiKey",
+  authenticator = new SoftAuthenticator(),
+): Promise<{ authenticator: SoftAuthenticator; recoveryCodes: string[] | null }> {
+  const options = await env.app.inject({
+    method: "POST",
+    url: "/api/v1/2fa/webauthn/options",
+    headers: user.headers,
+  });
+  if (options.statusCode !== 200) throw new Error(`webauthn options failed: ${options.body}`);
+  const verify = await env.app.inject({
+    method: "POST",
+    url: "/api/v1/2fa/webauthn/verify",
+    headers: user.headers,
+    payload: { name, attestation: authenticator.register(options.json()) },
+  });
+  if (verify.statusCode !== 200) throw new Error(`webauthn verify failed: ${verify.body}`);
+  return { authenticator, recoveryCodes: verify.json().recoveryCodes };
 }

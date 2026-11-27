@@ -7,6 +7,7 @@ import { installErrorHandler } from "./http/errors";
 import { routes } from "./routes";
 import { initServerCrypto } from "./security/crypto";
 import { FailureLimiter } from "./security/failure-limiter";
+import { createWebauthnService } from "./security/webauthn";
 
 export type AppDeps = { db: Db; config: Config; now?: () => Date; logger?: boolean };
 
@@ -30,6 +31,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     config: deps.config,
     now: deps.now ?? (() => new Date()),
     limiter: new FailureLimiter(),
+    webauthn: createWebauthnService(deps.config.webauthn),
   };
   installErrorHandler(app);
   app.decorateRequest("auth", null);

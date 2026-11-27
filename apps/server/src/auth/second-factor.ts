@@ -58,16 +58,28 @@ export async function startSecondFactor(
   const status = await twoFactorStatus(ctx.db, userId);
   if (!hasTwoFactor(status)) return null;
   const methods: TwoFactorMethod[] = [];
+  let webauthnChallenge: string | null = null;
+  let webauthnOptions: unknown;
   if (status.totp) methods.push("totp");
+  if (status.webauthn.length > 0) {
+    const credentials = await ctx.db
+      .select()
+      .from(webauthnCredentials)
+      .where(eq(webauthnCredentials.userId, userId));
+    const options = await ctx.webauthn.authenticationOptions(credentials);
+    webauthnChallenge = options.challenge;
+    webauthnOptions = options;
+    methods.push("webauthn");
+  }
   if (status.recoveryCodesRemaining > 0) methods.push("recovery");
-  return { methods, webauthnChallenge: null };
+  return { methods, webauthnChallenge, webauthnOptions };
 }
 
 export async function verifySecondFactor(
   ctx: Ctx,
   userId: string,
   request: TwoFactorRequest,
-  _webauthnChallenge: string | null,
+  webauthnChallenge: string | null,
 ): Promise<boolean> {
   const now = ctx.now();
   switch (request.method) {
@@ -106,8 +118,28 @@ export async function verifySecondFactor(
         .returning({ id: recoveryCodes.id });
       return used.length > 0;
     }
-    case "webauthn":
-      return false; // WebAuthn is not supported yet (Task 9); fail closed.
+    case "webauthn": {
+      const credentialId = request.assertion.id;
+      if (!webauthnChallenge || typeof credentialId !== "string") return false;
+      const row = await ctx.db.query.webauthnCredentials.findFirst({
+        where: and(
+          eq(webauthnCredentials.userId, userId),
+          eq(webauthnCredentials.credentialId, credentialId),
+        ),
+      });
+      if (!row) return false;
+      const newCounter = await ctx.webauthn.verifyAuthentication(
+        request.assertion,
+        webauthnChallenge,
+        row,
+      );
+      if (newCounter === null) return false;
+      await ctx.db
+        .update(webauthnCredentials)
+        .set({ signCount: newCounter, lastUsedAt: now })
+        .where(eq(webauthnCredentials.id, row.id));
+      return true;
+    }
   }
 }
 

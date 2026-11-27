@@ -1,11 +1,14 @@
 import {
+  IdParams,
   type RecoveryCodesResponse,
   TotpConfirmRequest,
   type TotpSetupResponse,
   type TwoFactorEnabledResponse,
+  WebauthnVerifyRequest,
 } from "@pm/api";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
+import { setRegistrationChallenge, takeRegistrationChallenge } from "../auth/challenges";
 import {
   assertCanRemoveFactor,
   dropRecoveryCodesIfUnprotected,
@@ -16,7 +19,7 @@ import {
 } from "../auth/second-factor";
 import { assertRecentReauth } from "../auth/sessions";
 import type { Ctx } from "../context";
-import { totpSecrets } from "../db/schema";
+import { totpSecrets, webauthnCredentials } from "../db/schema";
 import { logEvent, requestMeta } from "../events";
 import { errors } from "../http/errors";
 import { parse } from "../http/validate";
@@ -103,5 +106,54 @@ export function twoFactorRoutes(app: FastifyInstance, ctx: Ctx): void {
     const recoveryCodes = await replaceRecoveryCodes(ctx.db, auth.userId);
     await logEvent(ctx.db, now, auth.userId, "recovery_regenerated", requestMeta(req));
     return { recoveryCodes };
+  });
+
+  app.post("/2fa/webauthn/options", async (req) => {
+    const now = ctx.now();
+    const auth = assertRecentReauth(req, now);
+    const user = await requireUser(ctx.db, auth.userId);
+    const existing = await ctx.db
+      .select()
+      .from(webauthnCredentials)
+      .where(eq(webauthnCredentials.userId, user.id));
+    const options = await ctx.webauthn.registrationOptions(user, existing);
+    await setRegistrationChallenge(ctx.db, user.id, options.challenge, now);
+    return options;
+  });
+
+  app.post("/2fa/webauthn/verify", async (req): Promise<TwoFactorEnabledResponse> => {
+    const now = ctx.now();
+    const auth = assertRecentReauth(req, now);
+    const body = parse(WebauthnVerifyRequest, req.body);
+    const challenge = await takeRegistrationChallenge(ctx.db, auth.userId, now);
+    if (!challenge) throw errors.invalidTwoFactor();
+    const credential = await ctx.webauthn.verifyRegistration(body.attestation, challenge);
+    if (!credential) throw errors.invalidTwoFactor();
+    const recoveryCodes = await ctx.db.transaction(async (tx) => {
+      const inserted = await tx
+        .insert(webauthnCredentials)
+        .values({ userId: auth.userId, ...credential, name: body.name, createdAt: now })
+        .onConflictDoNothing({ target: webauthnCredentials.credentialId })
+        .returning({ id: webauthnCredentials.id });
+      if (inserted.length === 0) throw errors.conflict("This authenticator is already registered");
+      return ensureRecoveryCodes(tx, auth.userId);
+    });
+    await logEvent(ctx.db, now, auth.userId, "2fa_enabled", requestMeta(req));
+    return { recoveryCodes };
+  });
+
+  app.delete("/2fa/webauthn/:id", async (req, reply) => {
+    const now = ctx.now();
+    const auth = assertRecentReauth(req, now);
+    const { id } = parse(IdParams, req.params);
+    await assertCanRemoveFactor(ctx, auth.userId, { webauthnId: id });
+    const deleted = await ctx.db
+      .delete(webauthnCredentials)
+      .where(and(eq(webauthnCredentials.id, id), eq(webauthnCredentials.userId, auth.userId)))
+      .returning({ id: webauthnCredentials.id });
+    if (deleted.length === 0) throw errors.notFound();
+    await dropRecoveryCodesIfUnprotected(ctx.db, auth.userId);
+    await logEvent(ctx.db, now, auth.userId, "2fa_disabled", requestMeta(req));
+    return reply.status(204).send();
   });
 }
