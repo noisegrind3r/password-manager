@@ -72,11 +72,14 @@ describe("app foundation", () => {
       logger: false,
       authRateLimit: { max: 2, timeWindow: "1 minute" },
     });
-    const prelogin = () =>
-      app.inject({ method: "POST", url: "/api/v1/auth/prelogin", payload: { email: "a@b.cd" } });
-    expect((await prelogin()).statusCode).toBe(200);
-    expect((await prelogin()).statusCode).toBe(200);
-    expect((await prelogin()).statusCode).toBe(429);
-    await app.close();
+    try {
+      const prelogin = () =>
+        app.inject({ method: "POST", url: "/api/v1/auth/prelogin", payload: { email: "a@b.cd" } });
+      expect((await prelogin()).statusCode).toBe(200);
+      expect((await prelogin()).statusCode).toBe(200);
+      expect((await prelogin()).statusCode).toBe(429);
+    } finally {
+      await app.close();
+    }
   });
 });

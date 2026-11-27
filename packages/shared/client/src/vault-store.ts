@@ -154,7 +154,7 @@ export class VaultStore {
       throw new VaultLockedError();
     }
     if (result.status === "ok") {
-      this.#closeSession();
+      this.#replaceOpenSession();
       this.#tokens.set(result.sessionToken);
       await this.#open(result.encKey, result.sessionToken);
       return { status: "ok" };
@@ -198,7 +198,7 @@ export class VaultStore {
     } finally {
       if (this.#completingGeneration === generation) this.#completingGeneration = null;
     }
-    this.#closeSession();
+    this.#replaceOpenSession();
     this.#tokens.set(token);
     await this.#open(encKey, token);
   }
@@ -279,6 +279,10 @@ export class VaultStore {
     return this.#applyItem(session, record);
   }
 
+  /**
+   * `expectedRevision` is the revision the editor started from; the server answers 409 if the
+   * record moved on since. Password history is still computed from the cached version.
+   */
   async updateItem(
     id: string,
     payload: ItemPayload,
@@ -780,6 +784,13 @@ export class VaultStore {
     if (timeoutChanged) this.#armLockTimer();
     this.#publish();
     return true;
+  }
+
+  /** Closes a live session before a new sign-in and publishes locked, so no stale plaintext stays. */
+  #replaceOpenSession(): void {
+    if (!this.#session) return;
+    this.#closeSession();
+    this.#setSnapshot({ state: "locked" });
   }
 
   #closeSession(): void {
