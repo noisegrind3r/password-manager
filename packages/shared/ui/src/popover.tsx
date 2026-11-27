@@ -3,7 +3,11 @@ import * as RadixTooltip from "@radix-ui/react-tooltip";
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "./cn";
 
-export const Popover = RadixPopover.Root;
+/** Always non-modal, like Menu: the modal variant injects <style> for scroll locking. */
+export function Popover(props: Omit<ComponentProps<typeof RadixPopover.Root>, "modal">) {
+  return <RadixPopover.Root modal={false} {...props} />;
+}
+
 export const PopoverTrigger = RadixPopover.Trigger;
 
 export function PopoverContent({

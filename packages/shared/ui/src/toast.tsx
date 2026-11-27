@@ -15,18 +15,19 @@ const TONES: Record<Tone, string> = {
   error: "border-danger/50",
 };
 
-export function ToastProvider({ children }: { children: ReactNode }) {
+export function ToastProvider({ label, children }: { label: string; children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const push = useCallback<PushToast>((message, tone = "info") => {
     setItems((current) => [...current, { id: nextId++, message, tone }]);
   }, []);
   return (
     <ToastContext value={push}>
-      <RadixToast.Provider duration={4000}>
+      <RadixToast.Provider duration={4000} label={label}>
         {children}
         {items.map((item) => (
           <RadixToast.Root
             key={item.id}
+            type={item.tone === "error" ? "foreground" : "background"}
             onOpenChange={(open) => {
               if (!open) setItems((current) => current.filter((t) => t.id !== item.id));
             }}

@@ -2,6 +2,7 @@ import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  optimizeDeps: { include: ["libsodium-wrappers-sumo"] },
   test: {
     include: ["test/kdf.test.ts", "test/aead.test.ts", "test/account.test.ts"],
     browser: {

@@ -17,11 +17,11 @@ export function TextField({ label, error, description, className, ...input }: Te
     <Field label={label} error={error} description={description} className={className}>
       {({ id, describedBy, invalid }) => (
         <input
+          {...input}
           id={id}
           aria-describedby={describedBy}
           aria-invalid={invalid || undefined}
           className={cn(CONTROL_CLASS, "h-10")}
-          {...input}
         />
       )}
     </Field>
@@ -48,6 +48,7 @@ export function PasswordField({
       {({ id, describedBy, invalid }) => (
         <div className="relative">
           <input
+            {...input}
             id={id}
             type={visible ? "text" : "password"}
             aria-describedby={describedBy}
@@ -55,7 +56,6 @@ export function PasswordField({
             autoComplete="off"
             spellCheck={false}
             className={cn(CONTROL_CLASS, "h-10 pr-11 font-mono")}
-            {...input}
           />
           <IconButton
             label={visible ? hideLabel : showLabel}
@@ -83,11 +83,11 @@ export function TextareaField({
     <Field label={label} error={error} description={description} className={className}>
       {({ id, describedBy, invalid }) => (
         <textarea
+          {...rest}
           id={id}
           aria-describedby={describedBy}
           aria-invalid={invalid || undefined}
           className={cn(CONTROL_CLASS, "min-h-24 py-2")}
-          {...rest}
         />
       )}
     </Field>
@@ -109,11 +109,11 @@ export function SelectField({
     <Field label={label} error={error} description={description} className={className}>
       {({ id, describedBy, invalid }) => (
         <select
+          {...rest}
           id={id}
           aria-describedby={describedBy}
           aria-invalid={invalid || undefined}
           className={cn(CONTROL_CLASS, "h-10")}
-          {...rest}
         >
           {options.map((option) => (
             <option key={option.value} value={option.value}>

@@ -1,7 +1,8 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { userEvent as realUser } from "vitest/browser";
 import {
   Button,
   Checkbox,
@@ -16,6 +17,8 @@ import {
   ToastProvider,
   useToast,
 } from "../src/index";
+
+afterEach(cleanup);
 
 function DialogHarness({ onClosed }: { onClosed: () => void }) {
   const [open, setOpen] = useState(false);
@@ -37,6 +40,26 @@ function DialogHarness({ onClosed }: { onClosed: () => void }) {
   );
 }
 
+function Harness({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button onClick={() => setOpen(true)}>Открыть</Button>
+      <ConfirmDialog
+        open={open}
+        onOpenChange={(next) => {
+          onOpenChange(next);
+          setOpen(next);
+        }}
+        title="Вопрос"
+        confirmLabel="Да"
+        cancelLabel="Отмена"
+        onConfirm={() => {}}
+      />
+    </>
+  );
+}
+
 describe("Dialog", () => {
   test("opens as a modal with a name, closes on Escape and returns focus", async () => {
     const user = userEvent.setup();
@@ -50,6 +73,34 @@ describe("Dialog", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(onClosed).toHaveBeenCalled());
     await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  test("Escape, Cancel and a controlled close each call onOpenChange(false) exactly once", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    render(<Harness onOpenChange={onOpenChange} />);
+    const trigger = screen.getByRole("button", { name: "Открыть" });
+    for (const close of [
+      () => user.keyboard("{Escape}"),
+      () => user.click(screen.getByRole("button", { name: "Отмена" })),
+      () => user.click(screen.getByRole("button", { name: "Да" })),
+    ]) {
+      onOpenChange.mockClear();
+      await user.click(trigger);
+      await close();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(onOpenChange).toHaveBeenCalledTimes(1);
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+    }
+  });
+
+  test("a real Escape key press calls onOpenChange(false) exactly once", async () => {
+    const onOpenChange = vi.fn();
+    render(<Dialog open onOpenChange={onOpenChange} title="Заголовок" />);
+    await realUser.keyboard("{Escape}");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(onOpenChange).toHaveBeenCalledTimes(1);
   });
 
   test("ConfirmDialog stays open when onConfirm throws", async () => {
@@ -68,9 +119,35 @@ describe("Dialog", () => {
         }}
       />,
     );
-    await user.click(screen.getByRole("button", { name: "Удалить" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Удалить" })).toBeTruthy());
-    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    const confirm = screen.getByRole("button", { name: "Удалить" });
+    await user.click(confirm);
+    await waitFor(() => expect(confirm.getAttribute("aria-busy")).toBeNull());
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Удалить?" })).toHaveProperty("open", true);
+  });
+
+  test("ConfirmDialog ignores close requests while the confirm is running", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    let finish: () => void = () => {};
+    render(
+      <ConfirmDialog
+        open
+        onOpenChange={onOpenChange}
+        title="Удалить?"
+        confirmLabel="Удалить"
+        cancelLabel="Отмена"
+        onConfirm={() => new Promise<void>((resolve) => (finish = resolve))}
+      />,
+    );
+    const confirm = screen.getByRole("button", { name: "Удалить" });
+    await user.click(confirm);
+    await waitFor(() => expect(confirm.getAttribute("aria-busy")).toBe("true"));
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).not.toHaveBeenCalled();
+    finish();
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledTimes(1));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });
 
@@ -133,7 +210,7 @@ describe("Menu and toasts", () => {
   test("useToast shows a message", async () => {
     const user = userEvent.setup();
     render(
-      <ToastProvider>
+      <ToastProvider label="Уведомления">
         <Pusher />
       </ToastProvider>,
     );

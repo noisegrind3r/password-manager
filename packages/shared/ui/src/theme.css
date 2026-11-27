@@ -9,6 +9,7 @@
   --color-accent: var(--pm-accent);
   --color-accent-fg: var(--pm-accent-fg);
   --color-danger: var(--pm-danger);
+  --color-danger-fg: var(--pm-danger-fg);
   --color-warning: var(--pm-warning);
   --color-success: var(--pm-success);
 }
@@ -23,6 +24,7 @@
   --pm-accent: #2f5fdc;
   --pm-accent-fg: #ffffff;
   --pm-danger: #c62f2f;
+  --pm-danger-fg: #ffffff;
   --pm-warning: #a15c00;
   --pm-success: #1d7a3a;
 }
@@ -37,6 +39,7 @@
   --pm-accent: #6f93ff;
   --pm-accent-fg: #0b0d12;
   --pm-danger: #ff6b6b;
+  --pm-danger-fg: #1a0b0b;
   --pm-warning: #f2b45a;
   --pm-success: #57c27a;
 }

@@ -27,7 +27,9 @@ export function Dialog({
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
+  const openRef = useRef(open);
   useEffect(() => {
+    openRef.current = open;
     const dialog = ref.current;
     if (!dialog) return;
     if (open && !dialog.open) dialog.showModal();
@@ -38,7 +40,14 @@ export function Dialog({
       ref={ref}
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
-      onClose={() => onOpenChange(false)}
+      onClose={() => {
+        // a close we caused through the prop is already reported by the parent
+        if (openRef.current) onOpenChange(false);
+      }}
+      onCancel={(event) => {
+        event.preventDefault();
+        onOpenChange(false);
+      }}
       onKeyDown={(event) => {
         // Escape is routed through the controlled prop so synthetic key events close it too
         if (event.key === "Escape") {
@@ -84,25 +93,36 @@ export function ConfirmDialog({
   ...dialog
 }: ConfirmDialogProps) {
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const setBusyBoth = (value: boolean) => {
+    busyRef.current = value;
+    setBusy(value);
+  };
+  // while the confirm action runs, every close request (Escape, cancel, native close) is ignored
+  const onOpenChange = (next: boolean) => {
+    if (!next && busyRef.current) return;
+    dialog.onOpenChange(next);
+  };
   return (
-    <Dialog {...dialog}>
+    <Dialog {...dialog} onOpenChange={onOpenChange}>
       <div className="flex justify-end gap-2">
-        <Button onClick={() => dialog.onOpenChange(false)} disabled={busy}>
+        <Button onClick={() => onOpenChange(false)} disabled={busy}>
           {cancelLabel}
         </Button>
         <Button
           variant={danger ? "danger" : "primary"}
           loading={busy}
           onClick={async () => {
-            setBusy(true);
+            setBusyBoth(true);
             try {
               await onConfirm();
-              dialog.onOpenChange(false);
             } catch {
               // stays open; the caller has shown the error
-            } finally {
-              setBusy(false);
+              setBusyBoth(false);
+              return;
             }
+            setBusyBoth(false);
+            onOpenChange(false);
           }}
         >
           {confirmLabel}
