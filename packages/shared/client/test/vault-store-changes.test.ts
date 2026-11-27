@@ -290,4 +290,20 @@ describe("review fixes", () => {
     await a.store.unlock(a.password);
     await expect(a.store.resolveConflict(error, "mine")).rejects.toBeInstanceOf(VaultLockedError);
   });
+
+  test("a ConflictError does not expose or serialize the session", async () => {
+    const a = await signedInClient(env);
+    const b = await signedInClient(env, { email: a.email, register: false });
+    const item = await a.store.createItem(loginPayload("Shared"));
+    await b.store.sync();
+    await b.store.updateItem(item.id, { ...payloadOf(item), name: "B" }, null);
+    const error = (await a.store
+      .updateItem(item.id, { ...payloadOf(item), name: "A" }, null)
+      .catch((e: unknown) => e)) as ConflictError;
+    expect(error).toBeInstanceOf(ConflictError);
+    const json = JSON.stringify(error);
+    expect(json).not.toContain("userKey");
+    expect(json).not.toContain("privateKey");
+    expect(Object.keys(error).sort()).toEqual(["conflict", "name"]);
+  });
 });

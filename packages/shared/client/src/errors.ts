@@ -1,5 +1,6 @@
 import type { ErrorCode, FolderRecord, ItemRecord } from "@pm/api";
 import type { ItemPayload } from "@pm/vault";
+import { conflictTokens } from "./conflict-token";
 import type { VaultFolder, VaultItem } from "./vault-records";
 
 /** A problem+json answer from the server. */
@@ -57,14 +58,17 @@ export type FolderConflict = {
   theirsRecord: FolderRecord;
 };
 
-/** The object was changed on another device; resolve with VaultStore.resolveConflict(). */
+/**
+ * The object was changed on another device; resolve with VaultStore.resolveConflict().
+ * `conflict.mine` and `conflict.theirs` hold plaintext payloads: never log or serialize this error as-is.
+ */
 export class ConflictError extends Error {
   constructor(
     readonly conflict: ItemConflict | FolderConflict,
-    /** The store session that raised it; resolving from another session is refused. */
-    readonly owner: unknown,
+    sessionToken: object,
   ) {
     super(`${conflict.kind} ${conflict.id} was changed on another device`);
     this.name = "ConflictError";
+    conflictTokens.set(this, sessionToken);
   }
 }

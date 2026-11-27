@@ -14,6 +14,7 @@ import { type ItemPayload, sealFolderName, sealItem, uuidv7 } from "@pm/vault";
 import type { ApiClient } from "./api-client";
 import type { AuthService, Device, TwoFactorSubmission } from "./auth-service";
 import { type Clock, systemClock } from "./clock";
+import { conflictTokens } from "./conflict-token";
 import {
   ApiError,
   ConflictError,
@@ -76,6 +77,8 @@ type Session = {
   items: Map<string, VaultItem>;
   folders: Map<string, VaultFolder>;
   online: boolean;
+  /** Opaque identity of this unlock; safe to hand out, unlike the session itself. */
+  readonly token: object;
 };
 
 export class VaultStore {
@@ -313,7 +316,7 @@ export class VaultStore {
     choice: "mine" | "theirs",
   ): Promise<VaultItem | VaultFolder> {
     const session = this.requireSession();
-    if (error.owner !== session) throw new VaultLockedError();
+    if (conflictTokens.get(error) !== session.token) throw new VaultLockedError();
     const c = error.conflict;
     if (c.kind === "item") {
       if (choice === "theirs") return this.applyItem(session, c.theirsRecord);
@@ -423,7 +426,7 @@ export class VaultStore {
           theirs: decryptItem(session.keys, session.userId, current),
           theirsRecord: current,
         },
-        session,
+        session.token,
       );
     }
   }
@@ -450,7 +453,7 @@ export class VaultStore {
           theirs: decryptFolder(session.keys, session.userId, current),
           theirsRecord: current,
         },
-        session,
+        session.token,
       );
     }
   }
@@ -551,6 +554,7 @@ export class VaultStore {
         items: new Map(sync.items.map((r) => [r.id, decryptItem(opened, account.userId, r)])),
         folders: new Map(sync.folders.map((r) => [r.id, decryptFolder(opened, account.userId, r)])),
         online: true,
+        token: {},
       };
       adopted = true;
       this.armLockTimer();
