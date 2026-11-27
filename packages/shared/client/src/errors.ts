@@ -42,6 +42,22 @@ export class VaultLockedError extends Error {
   }
 }
 
+/** unlock() was called while another unlock of the same vault is still running. */
+export class UnlockInProgressError extends Error {
+  constructor() {
+    super("unlock already in progress");
+    this.name = "UnlockInProgressError";
+  }
+}
+
+/** unlock() was called while the vault is not locked (signed out or already unlocked). */
+export class NotLockedError extends Error {
+  constructor() {
+    super("the vault is not locked");
+    this.name = "NotLockedError";
+  }
+}
+
 export type ItemConflict = {
   kind: "item";
   id: string;

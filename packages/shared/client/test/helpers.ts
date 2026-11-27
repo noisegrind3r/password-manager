@@ -91,7 +91,8 @@ export class ManualClock implements Clock {
         }
       }
       if (next === null || nextKey === null) break;
-      this.current = next.at;
+      // a timer overdue after jump() fires late; time never runs backwards
+      this.current = Math.max(this.current, next.at);
       if (next.every === null) this.timers.delete(nextKey);
       else next.at += next.every;
       next.fn();
