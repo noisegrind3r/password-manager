@@ -1,4 +1,6 @@
-import type { ErrorCode } from "@pm/api";
+import type { ErrorCode, FolderRecord, ItemRecord } from "@pm/api";
+import type { ItemPayload } from "@pm/vault";
+import type { VaultFolder, VaultItem } from "./vault-records";
 
 /** A problem+json answer from the server. */
 export class ApiError extends Error {
@@ -36,5 +38,29 @@ export class VaultLockedError extends Error {
   constructor() {
     super("the vault is locked");
     this.name = "VaultLockedError";
+  }
+}
+
+export type ItemConflict = {
+  kind: "item";
+  id: string;
+  mine: { payload: ItemPayload; folderId: string | null };
+  theirs: VaultItem;
+  theirsRecord: ItemRecord;
+};
+
+export type FolderConflict = {
+  kind: "folder";
+  id: string;
+  mine: { name: string };
+  theirs: VaultFolder;
+  theirsRecord: FolderRecord;
+};
+
+/** The object was changed on another device; resolve with VaultStore.resolveConflict(). */
+export class ConflictError extends Error {
+  constructor(readonly conflict: ItemConflict | FolderConflict) {
+    super(`${conflict.kind} ${conflict.id} was changed on another device`);
+    this.name = "ConflictError";
   }
 }

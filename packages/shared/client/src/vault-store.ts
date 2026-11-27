@@ -1,19 +1,34 @@
-import type {
-  ItemRecord,
-  Role,
-  SyncAccount,
-  SyncResponse,
-  TwoFactorMethod,
-  UserSettings,
+import {
+  type FolderRecord,
+  type ItemRecord,
+  MAX_BATCH_ITEMS,
+  type ReauthResponse,
+  type Role,
+  type SyncAccount,
+  type SyncResponse,
+  type TwoFactorMethod,
+  type UserSettings,
 } from "@pm/api";
 import { type AccountKeys, CryptoError, deriveLoginKeys, unlockAccount, wipe } from "@pm/crypto";
-import { type ItemPayload, sealItem, uuidv7 } from "@pm/vault";
+import { type ItemPayload, sealFolderName, sealItem, uuidv7 } from "@pm/vault";
 import type { ApiClient } from "./api-client";
 import type { AuthService, Device, TwoFactorSubmission } from "./auth-service";
 import { type Clock, systemClock } from "./clock";
-import { ApiError, NetworkError, VaultLockedError, WrongPasswordError } from "./errors";
+import {
+  ApiError,
+  ConflictError,
+  NetworkError,
+  VaultLockedError,
+  WrongPasswordError,
+} from "./errors";
 import type { TokenStore } from "./token-store";
-import { decryptFolder, decryptItem, type VaultFolder, type VaultItem } from "./vault-records";
+import {
+  decryptFolder,
+  decryptItem,
+  type VaultFolder,
+  type VaultItem,
+  withPasswordHistory,
+} from "./vault-records";
 
 export type LockReason = "timeout" | "manual" | "password-changed";
 
@@ -80,6 +95,7 @@ export class VaultStore {
   private generation = 0;
   private openingGeneration: number | null = null;
   private lockDeadline = 0;
+  private changingPassword = false;
 
   constructor(options: VaultStoreOptions) {
     this.api = options.api;
@@ -221,6 +237,130 @@ export class VaultStore {
     return this.applyItem(session, record);
   }
 
+  async updateItem(id: string, payload: ItemPayload, folderId: string | null): Promise<VaultItem> {
+    const session = this.requireSession();
+    const current = session.items.get(id);
+    if (!current) throw new Error(`unknown item ${id}`);
+    const next = withPasswordHistory(current, payload, new Date(this.clock.now()).toISOString());
+    return this.putItem(session, id, current.revision, next, folderId);
+  }
+
+  async trashItem(id: string): Promise<VaultItem> {
+    const session = this.requireSession();
+    return this.applyItem(session, await this.call(() => this.api.trashItem(id)));
+  }
+
+  async restoreItem(id: string): Promise<VaultItem> {
+    const session = this.requireSession();
+    return this.applyItem(session, await this.call(() => this.api.restoreItem(id)));
+  }
+
+  async purgeItem(id: string): Promise<void> {
+    const session = this.requireSession();
+    await this.call(() => this.api.purgeItem(id));
+    if (this.session === session) {
+      session.items.delete(id);
+      this.publish();
+    }
+  }
+
+  async createFolder(name: string): Promise<VaultFolder> {
+    const session = this.requireSession();
+    const id = uuidv7(this.clock.now());
+    const encryptedName = sealFolderName(session.keys.userKey, session.userId, id, name);
+    const record = await this.call(() => this.api.createFolder({ id, encryptedName }));
+    return this.applyFolder(session, record);
+  }
+
+  async renameFolder(id: string, name: string): Promise<VaultFolder> {
+    const session = this.requireSession();
+    const current = session.folders.get(id);
+    if (!current) throw new Error(`unknown folder ${id}`);
+    return this.putFolder(session, id, current.revision, name);
+  }
+
+  /** The server moves the folder's items out; a sync brings those changes in. */
+  async deleteFolder(id: string): Promise<void> {
+    this.requireSession();
+    await this.call(() => this.api.deleteFolder(id));
+    await this.sync();
+  }
+
+  async importItems(
+    entries: { payload: ItemPayload; folderId: string | null }[],
+  ): Promise<VaultItem[]> {
+    const session = this.requireSession();
+    if (entries.length === 0) return [];
+    if (entries.length > MAX_BATCH_ITEMS) {
+      throw new RangeError(`at most ${MAX_BATCH_ITEMS} items can be imported at once`);
+    }
+    const sealed = entries.map(({ payload, folderId }) => {
+      const id = uuidv7(this.clock.now());
+      return { ...sealItem(session.keys.userKey, session.userId, id, payload), folderId };
+    });
+    const { items } = await this.call(() => this.api.batchCreateItems(sealed));
+    if (this.session !== session) throw new VaultLockedError();
+    const decrypted = items.map((r) => decryptItem(session.keys, session.userId, r));
+    for (const item of decrypted) session.items.set(item.id, item);
+    this.publish();
+    return decrypted;
+  }
+
+  async resolveConflict(
+    error: ConflictError,
+    choice: "mine" | "theirs",
+  ): Promise<VaultItem | VaultFolder> {
+    const session = this.requireSession();
+    const c = error.conflict;
+    if (c.kind === "item") {
+      if (choice === "theirs") return this.applyItem(session, c.theirsRecord);
+      return this.putItem(session, c.id, c.theirsRecord.revision, c.mine.payload, c.mine.folderId);
+    }
+    if (choice === "theirs") return this.applyFolder(session, c.theirsRecord);
+    return this.putFolder(session, c.id, c.theirsRecord.revision, c.mine.name);
+  }
+
+  async updateSettings(settings: UserSettings): Promise<void> {
+    const session = this.requireSession();
+    await this.call(() => this.api.updateSettings(settings));
+    if (this.session === session) {
+      session.settings = settings;
+      this.armLockTimer();
+      this.publish();
+    }
+  }
+
+  reauth(password: string): Promise<ReauthResponse> {
+    const session = this.requireSession();
+    return this.call(() => this.auth.reauth(session.email, password));
+  }
+
+  reauthTwoFactor(challengeToken: string, submission: TwoFactorSubmission) {
+    this.requireSession();
+    return this.call(() => this.auth.reauthTwoFactor(challengeToken, submission));
+  }
+
+  /** The new wrapped key is remembered so the next sync does not mistake it for an outside change. */
+  async changePassword(newPassword: string): Promise<void> {
+    const session = this.requireSession();
+    this.changingPassword = true;
+    try {
+      const protectedUserKey = await this.call(() =>
+        this.auth.changePassword(newPassword, session.keys.userKey),
+      );
+      if (this.session === session) session.protectedUserKey = protectedUserKey;
+    } finally {
+      this.changingPassword = false;
+    }
+  }
+
+  async deleteAccount(): Promise<void> {
+    this.requireSession();
+    await this.call(() => this.api.deleteAccount());
+    this.tokens.set(null);
+    this.handleSignedOut();
+  }
+
   // --- internals ----------------------------------------------------------------------------
 
   protected requireSession(): Session {
@@ -244,6 +384,76 @@ export class VaultStore {
     session.items.set(item.id, item);
     this.publish();
     return item;
+  }
+
+  private async putItem(
+    session: Session,
+    id: string,
+    revision: number,
+    payload: ItemPayload,
+    folderId: string | null,
+  ): Promise<VaultItem> {
+    const sealed = sealItem(session.keys.userKey, session.userId, id, payload);
+    try {
+      const record = await this.call(() =>
+        this.api.updateItem(id, revision, {
+          type: sealed.type,
+          folderId,
+          encryptedItemKey: sealed.encryptedItemKey,
+          encryptedData: sealed.encryptedData,
+        }),
+      );
+      return this.applyItem(session, record);
+    } catch (error) {
+      const current = conflictRecord<ItemRecord>(error);
+      if (!current) throw error;
+      if (this.session !== session) throw new VaultLockedError();
+      throw new ConflictError({
+        kind: "item",
+        id,
+        mine: { payload, folderId },
+        theirs: decryptItem(session.keys, session.userId, current),
+        theirsRecord: current,
+      });
+    }
+  }
+
+  private async putFolder(
+    session: Session,
+    id: string,
+    revision: number,
+    name: string,
+  ): Promise<VaultFolder> {
+    const encryptedName = sealFolderName(session.keys.userKey, session.userId, id, name);
+    try {
+      const record = await this.call(() => this.api.updateFolder(id, revision, encryptedName));
+      return this.applyFolder(session, record);
+    } catch (error) {
+      const current = conflictRecord<FolderRecord>(error);
+      if (!current) throw error;
+      if (this.session !== session) throw new VaultLockedError();
+      throw new ConflictError({
+        kind: "folder",
+        id,
+        mine: { name },
+        theirs: decryptFolder(session.keys, session.userId, current),
+        theirsRecord: current,
+      });
+    }
+  }
+
+  protected applyFolder(session: Session, record: FolderRecord): VaultFolder {
+    if (this.session !== session) throw new VaultLockedError();
+    const folder = decryptFolder(session.keys, session.userId, record);
+    session.folders.set(folder.id, folder);
+    this.publish();
+    return folder;
+  }
+
+  private handleSignedOut(): void {
+    this.discardPending();
+    this.closeSession();
+    this.setSnapshot({ state: "signed-out" });
   }
 
   protected publish(): void {
@@ -274,9 +484,7 @@ export class VaultStore {
 
   protected handleAuthFailure(error: unknown): void {
     if (error instanceof ApiError && error.code === "session_expired") {
-      this.discardPending();
-      this.closeSession();
-      this.setSnapshot({ state: "signed-out" });
+      this.handleSignedOut();
     }
   }
 
@@ -346,6 +554,7 @@ export class VaultStore {
 
   private async runSync(session: Session): Promise<void> {
     let response: SyncResponse;
+    const keyAtStart = session.protectedUserKey;
     try {
       response = await this.api.sync(session.revision);
     } catch (error) {
@@ -360,7 +569,9 @@ export class VaultStore {
       throw error;
     }
     if (this.session !== session) return;
-    if (response.account.protectedUserKey !== session.protectedUserKey) {
+    // A response that overlapped our own password change may carry the old key; do not lock on it.
+    const ownChange = this.changingPassword || keyAtStart !== session.protectedUserKey;
+    if (response.account.protectedUserKey !== session.protectedUserKey && !ownChange) {
       this.lock("password-changed");
       return;
     }
@@ -424,4 +635,10 @@ export class VaultStore {
     this.snapshot = next;
     for (const listener of this.listeners) listener();
   }
+}
+
+function conflictRecord<T>(error: unknown): T | null {
+  if (!(error instanceof ApiError) || error.code !== "conflict") return null;
+  const current = error.extra.current;
+  return typeof current === "object" && current !== null ? (current as T) : null;
 }
