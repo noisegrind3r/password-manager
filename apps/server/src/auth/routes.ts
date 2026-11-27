@@ -8,8 +8,12 @@ import {
   type LoginSuccess,
   PreloginRequest,
   type PreloginResponse,
+  ReauthRequest,
+  type ReauthResponse,
   RegisterRequest,
   type RegisterResponse,
+  type TwoFactorChallenge,
+  TwoFactorRequest,
 } from "@pm/api";
 import { and, eq, gt, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -26,7 +30,15 @@ import {
   hashToken,
   verifyAuthKey,
 } from "../security/crypto";
-import { createSession, getAuth } from "./sessions";
+import { requireUser } from "../users";
+import {
+  type AuthChallenge,
+  createChallenge,
+  deleteChallenge,
+  takeChallengeAttempt,
+} from "./challenges";
+import { startSecondFactor, verifySecondFactor } from "./second-factor";
+import { createSession, getAuth, markReauthenticated } from "./sessions";
 
 const limited = { config: { rateLimit: AUTH_RATE_LIMIT } };
 type Device = { name: string; type: DeviceType };
@@ -71,6 +83,37 @@ export async function completeLogin(
   const sessionToken = await createSession(ctx.db, user.id, device, now);
   await logEvent(ctx.db, now, user.id, "login_success", meta);
   return { status: "ok", userId: user.id, sessionToken, accountKeys: accountKeys(user) };
+}
+
+/** Verifies the second factor for a challenge and consumes it exactly once. */
+async function passSecondFactor(
+  ctx: Ctx,
+  challenge: AuthChallenge,
+  body: TwoFactorRequest,
+  meta: RequestMeta,
+): Promise<void> {
+  const now = ctx.now();
+  const ok = await verifySecondFactor(ctx, challenge.userId, body, challenge.webauthnChallenge);
+  if (!ok) {
+    await logEvent(ctx.db, now, challenge.userId, "2fa_failed", meta);
+    throw errors.invalidTwoFactor();
+  }
+  if (!(await deleteChallenge(ctx.db, challenge.id))) throw errors.invalidTwoFactor();
+  if (body.method === "recovery") {
+    await logEvent(ctx.db, now, challenge.userId, "recovery_used", meta);
+  }
+}
+
+function challengeResponse(
+  challengeToken: string,
+  start: { methods: TwoFactorChallenge["methods"]; webauthnOptions?: unknown },
+): TwoFactorChallenge {
+  return {
+    status: "two_factor_required",
+    challengeToken,
+    methods: start.methods,
+    ...(start.webauthnOptions === undefined ? {} : { webauthnOptions: start.webauthnOptions }),
+  };
 }
 
 export function publicAuthRoutes(app: FastifyInstance, ctx: Ctx): void {
@@ -134,7 +177,30 @@ export function publicAuthRoutes(app: FastifyInstance, ctx: Ctx): void {
     const meta = requestMeta(req);
     const user = await checkAuthKey(ctx, body.email, body.authKey, meta);
     if (user.disabledAt) throw errors.accountDisabled();
-    return completeLogin(ctx, user, { name: body.deviceName, type: body.deviceType }, meta);
+    const device = { name: body.deviceName, type: body.deviceType };
+    const start = await startSecondFactor(ctx, user.id);
+    if (!start) return completeLogin(ctx, user, device, meta);
+    const challengeToken = await createChallenge(
+      ctx.db,
+      { kind: "login", userId: user.id, device, webauthnChallenge: start.webauthnChallenge },
+      ctx.now(),
+    );
+    return challengeResponse(challengeToken, start);
+  });
+
+  app.post("/auth/2fa", limited, async (req): Promise<LoginSuccess> => {
+    const body = parse(TwoFactorRequest, req.body);
+    const meta = requestMeta(req);
+    const challenge = await takeChallengeAttempt(ctx.db, body.challengeToken, "login", ctx.now());
+    if (!challenge) throw errors.invalidTwoFactor();
+    const user = await ctx.db.query.users.findFirst({ where: eq(users.id, challenge.userId) });
+    if (!user || user.disabledAt) throw errors.invalidTwoFactor();
+    await passSecondFactor(ctx, challenge, body, meta);
+    const device = {
+      name: challenge.deviceName ?? "Unknown device",
+      type: challenge.deviceType ?? "web",
+    };
+    return completeLogin(ctx, user, device, meta);
   });
 }
 
@@ -142,5 +208,39 @@ export function privateAuthRoutes(app: FastifyInstance, ctx: Ctx): void {
   app.post("/auth/logout", async (req, reply) => {
     await ctx.db.delete(sessions).where(eq(sessions.id, getAuth(req).sessionId));
     return reply.status(204).send();
+  });
+
+  app.post("/account/reauth", limited, async (req): Promise<ReauthResponse> => {
+    const auth = getAuth(req);
+    const body = parse(ReauthRequest, req.body);
+    const now = ctx.now();
+    const current = await requireUser(ctx.db, auth.userId);
+    const user = await checkAuthKey(ctx, current.email, body.authKey, requestMeta(req));
+    const start = await startSecondFactor(ctx, user.id);
+    if (!start) {
+      await markReauthenticated(ctx.db, auth.sessionId, now);
+      return { status: "ok" };
+    }
+    const challengeToken = await createChallenge(
+      ctx.db,
+      {
+        kind: "reauth",
+        userId: user.id,
+        sessionId: auth.sessionId,
+        webauthnChallenge: start.webauthnChallenge,
+      },
+      now,
+    );
+    return challengeResponse(challengeToken, start);
+  });
+
+  app.post("/account/reauth/2fa", limited, async (req): Promise<{ status: "ok" }> => {
+    const auth = getAuth(req);
+    const body = parse(TwoFactorRequest, req.body);
+    const challenge = await takeChallengeAttempt(ctx.db, body.challengeToken, "reauth", ctx.now());
+    if (!challenge || challenge.sessionId !== auth.sessionId) throw errors.invalidTwoFactor();
+    await passSecondFactor(ctx, challenge, body, requestMeta(req));
+    await markReauthenticated(ctx.db, auth.sessionId, ctx.now());
+    return { status: "ok" };
   });
 }

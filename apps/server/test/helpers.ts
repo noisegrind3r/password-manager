@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import type { LoginResponse, Role } from "@pm/api";
+import type { LoginResponse, Role, TwoFactorChallenge } from "@pm/api";
 import { sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, inject } from "vitest";
@@ -7,6 +7,7 @@ import { buildApp } from "../src/app";
 import type { Config } from "../src/config";
 import { createDb, type Db } from "../src/db/client";
 import { createInvite } from "../src/invites";
+import { totpCode, totpStep } from "../src/security/totp";
 
 export class TestClock {
   current = new Date("2026-06-01T12:00:00.000Z");
@@ -144,4 +145,50 @@ export async function registerAndLogin(
     token: result.sessionToken,
     headers: { authorization: `Bearer ${result.sessionToken}` },
   };
+}
+
+export function currentTotp(env: TestEnv, secret: string): string {
+  return totpCode(secret, totpStep(env.clock.now().getTime()));
+}
+
+/** A six-digit code that is valid for none of the accepted steps. */
+export function wrongTotp(env: TestEnv, secret: string): string {
+  const step = totpStep(env.clock.now().getTime());
+  const valid = new Set([step - 1, step, step + 1].map((s) => totpCode(secret, s)));
+  for (let n = 0; ; n++) {
+    const candidate = n.toString().padStart(6, "0");
+    if (!valid.has(candidate)) return candidate;
+  }
+}
+
+/** Enables TOTP, then moves the clock 30 s so the next code is not a replay. */
+export async function enableTotp(
+  env: TestEnv,
+  user: TestUser,
+): Promise<{ secret: string; recoveryCodes: string[] }> {
+  const setup = await env.app.inject({
+    method: "POST",
+    url: "/api/v1/2fa/totp/setup",
+    headers: user.headers,
+  });
+  if (setup.statusCode !== 200) throw new Error(`totp setup failed: ${setup.body}`);
+  const { secret } = setup.json();
+  const confirm = await env.app.inject({
+    method: "POST",
+    url: "/api/v1/2fa/totp/confirm",
+    headers: user.headers,
+    payload: { code: currentTotp(env, secret) },
+  });
+  if (confirm.statusCode !== 200) throw new Error(`totp confirm failed: ${confirm.body}`);
+  env.clock.advance(30_000);
+  return { secret, recoveryCodes: confirm.json().recoveryCodes };
+}
+
+export async function startTwoFactorLogin(
+  env: TestEnv,
+  user: RegisteredUser,
+): Promise<TwoFactorChallenge> {
+  const result = await login(env, user.email, user.authKey);
+  if (result.status !== "two_factor_required") throw new Error("expected a 2FA challenge");
+  return result;
 }

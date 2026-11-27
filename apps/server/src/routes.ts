@@ -3,6 +3,7 @@ import { accountRoutes } from "./account/routes";
 import { privateAuthRoutes, publicAuthRoutes } from "./auth/routes";
 import { authenticate } from "./auth/sessions";
 import type { Ctx } from "./context";
+import { twoFactorRoutes } from "./twofactor/routes";
 
 export async function routes(api: FastifyInstance, ctx: Ctx): Promise<void> {
   api.get("/health", async () => ({ status: "ok" }));
@@ -11,5 +12,6 @@ export async function routes(api: FastifyInstance, ctx: Ctx): Promise<void> {
     authed.addHook("onRequest", authenticate(ctx));
     privateAuthRoutes(authed, ctx);
     accountRoutes(authed, ctx);
+    twoFactorRoutes(authed, ctx);
   });
 }
