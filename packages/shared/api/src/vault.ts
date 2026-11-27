@@ -24,7 +24,9 @@ export const BatchCreateItemsRequest = z.object({
 export const CreateFolderRequest = z.object({ id: Id, encryptedName: base64Blob(4096) });
 export const UpdateFolderRequest = z.object({ encryptedName: base64Blob(4096) });
 
-export const SyncQuery = z.object({ since: z.coerce.number().int().min(0).optional() });
+export const SyncQuery = z.object({
+  since: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+});
 export const DeleteItemQuery = z.object({
   permanent: z
     .enum(["true", "false"])
@@ -35,7 +37,8 @@ export const DeleteItemQuery = z.object({
 export const IfMatch = z
   .string({ error: "If-Match header with the current revision is required" })
   .regex(/^\d+$/)
-  .transform(Number);
+  .transform(Number)
+  .pipe(z.number().max(Number.MAX_SAFE_INTEGER));
 
 export type ItemRecord = {
   id: string;

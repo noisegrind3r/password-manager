@@ -1,5 +1,5 @@
 import type { FolderRecord, ItemRecord, ItemType, SyncResponse } from "@pm/api";
-import { and, eq, gt, inArray, isNull, type SQL, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { type FolderRow, folders, type ItemRow, items, users } from "../db/schema";
 import { type AppError, errors } from "../http/errors";
@@ -117,6 +117,7 @@ export class VaultRepo {
     }
     const now = this.now();
     return this.db.transaction(async (tx) => {
+      await this.lockUser(tx);
       await this.assertFoldersUsable(
         tx,
         inputs.map((i) => i.folderId),
@@ -144,6 +145,7 @@ export class VaultRepo {
   updateItem(id: string, expectedRevision: number, input: ItemInput): Promise<ItemRecord> {
     const now = this.now();
     return this.db.transaction(async (tx) => {
+      await this.lockUser(tx);
       await this.assertFoldersUsable(tx, [input.folderId]);
       const revision = await bumpRevision(tx, this.userId);
       const [row] = await tx
@@ -166,6 +168,7 @@ export class VaultRepo {
   trashItem(id: string): Promise<ItemRecord> {
     const now = this.now();
     return this.db.transaction(async (tx) => {
+      await this.lockUser(tx);
       const current = await this.findItem(tx, id);
       if (!current) throw errors.notFound();
       if (current.deletedAt) return toItemRecord(current);
@@ -183,6 +186,7 @@ export class VaultRepo {
   restoreItem(id: string): Promise<ItemRecord> {
     const now = this.now();
     return this.db.transaction(async (tx) => {
+      await this.lockUser(tx);
       const current = await this.findItem(tx, id);
       if (!current) throw errors.notFound();
       if (!current.deletedAt) return toItemRecord(current);
@@ -214,12 +218,17 @@ export class VaultRepo {
   /** Only items already in the trash can be deleted permanently. */
   purgeItem(id: string): Promise<void> {
     return this.db.transaction(async (tx) => {
+      await this.lockUser(tx);
       const current = await this.findItem(tx, id);
       if (!current) throw errors.notFound();
       if (!current.deletedAt) {
         throw errors.conflict("Move the item to the trash before deleting it permanently");
       }
-      await tx.delete(items).where(and(eq(items.id, id), eq(items.userId, this.userId)));
+      const deleted = await tx
+        .delete(items)
+        .where(and(eq(items.id, id), eq(items.userId, this.userId), isNotNull(items.deletedAt)))
+        .returning({ id: items.id });
+      if (deleted.length === 0) throw errors.notFound();
       await bumpRevision(tx, this.userId, { purge: true });
     });
   }
@@ -227,6 +236,7 @@ export class VaultRepo {
   createFolder(input: { id: string; encryptedName: string }): Promise<FolderRecord> {
     const now = this.now();
     return this.db.transaction(async (tx) => {
+      await this.lockUser(tx);
       const revision = await bumpRevision(tx, this.userId);
       const [row] = await tx
         .insert(folders)
@@ -245,6 +255,7 @@ export class VaultRepo {
   ): Promise<FolderRecord> {
     const now = this.now();
     return this.db.transaction(async (tx) => {
+      await this.lockUser(tx);
       const revision = await bumpRevision(tx, this.userId);
       const [row] = await tx
         .update(folders)
@@ -274,6 +285,7 @@ export class VaultRepo {
   deleteFolder(id: string): Promise<void> {
     const now = this.now();
     return this.db.transaction(async (tx) => {
+      await this.lockUser(tx);
       const current = await tx.query.folders.findFirst({
         where: and(eq(folders.id, id), eq(folders.userId, this.userId)),
       });
@@ -283,12 +295,21 @@ export class VaultRepo {
       await tx
         .update(folders)
         .set({ deletedAt: now, revision, updatedAt: now })
-        .where(eq(folders.id, id));
+        .where(and(eq(folders.id, id), eq(folders.userId, this.userId)));
       await tx
         .update(items)
         .set({ folderId: null, revision, updatedAt: now })
         .where(and(eq(items.folderId, id), eq(items.userId, this.userId)));
     });
+  }
+
+  private async lockUser(tx: Db): Promise<void> {
+    const [row] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.id, this.userId))
+      .for("update");
+    if (!row) throw errors.unauthorized();
   }
 
   private findItem(tx: Db, id: string): Promise<ItemRow | undefined> {

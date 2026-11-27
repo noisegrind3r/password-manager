@@ -182,6 +182,52 @@ describe("trash", () => {
   });
 });
 
+describe("concurrency and limits", () => {
+  test("concurrent restore and purge never delete a live item", async () => {
+    const user = await registerAndLogin(t);
+    const item = newItem();
+    await call("POST", "/items", user, item);
+    await call("DELETE", `/items/${item.id}`, user);
+    const [restore, purge] = await Promise.all([
+      call("POST", `/items/${item.id}/restore`, user),
+      call("DELETE", `/items/${item.id}?permanent=true`, user),
+    ]);
+    const ids = (await sync(user)).items.map((i: { id: string }) => i.id);
+    if (ids.length === 0) {
+      expect(purge.statusCode).toBe(204);
+      expect(restore.statusCode).toBe(404);
+    } else {
+      expect(restore.statusCode).toBe(200);
+      expect(purge.statusCode).toBe(409);
+      expect(ids).toEqual([item.id]);
+    }
+  });
+
+  test("restoring an item whose folder was deleted clears the folder", async () => {
+    const user = await registerAndLogin(t);
+    const folderId = randomUUID();
+    await call("POST", "/folders", user, { id: folderId, encryptedName: randomBase64(60) });
+    const item = newItem({ folderId });
+    await call("POST", "/items", user, item);
+    await call("DELETE", `/items/${item.id}`, user);
+    await call("DELETE", `/folders/${folderId}`, user);
+    const restored = await call("POST", `/items/${item.id}/restore`, user);
+    expect(restored.json().folderId).toBeNull();
+  });
+
+  test("rejects oversized If-Match and since values", async () => {
+    const user = await registerAndLogin(t);
+    const item = newItem();
+    await call("POST", "/items", user, item);
+    const { id, ...fields } = item;
+    const res = await call("PUT", `/items/${id}`, user, fields, {
+      "if-match": "99999999999999999999",
+    });
+    expect(res.statusCode).toBe(400);
+    expect((await call("GET", "/sync?since=99999999999999999999", user)).statusCode).toBe(400);
+  });
+});
+
 describe("batch", () => {
   test("creates many items in one revision and is all-or-nothing", async () => {
     const user = await registerAndLogin(t);
