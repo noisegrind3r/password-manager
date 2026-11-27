@@ -1,9 +1,12 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import type { Role } from "@pm/api";
 import { sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, inject } from "vitest";
 import { buildApp } from "../src/app";
 import type { Config } from "../src/config";
 import { createDb, type Db } from "../src/db/client";
+import { createInvite } from "../src/invites";
 
 export class TestClock {
   current = new Date("2026-06-01T12:00:00.000Z");
@@ -58,4 +61,58 @@ export function useTestApp(): TestEnv {
     await close();
   });
   return env;
+}
+
+export const randomBase64 = (bytes: number): string => randomBytes(bytes).toString("base64");
+
+export function registrationBody(email: string, inviteToken: string, authKey = randomBase64(32)) {
+  return {
+    email,
+    kdfSalt: randomBase64(16),
+    kdfParams: { m: 65536, t: 3, p: 1 },
+    authKey,
+    protectedUserKey: randomBase64(73),
+    publicKey: randomBase64(32),
+    encryptedPrivateKey: randomBase64(73),
+    inviteToken,
+  };
+}
+
+export async function inviteToken(
+  env: TestEnv,
+  opts: { role?: Role; email?: string | null; expiresInHours?: number } = {},
+): Promise<string> {
+  const { token } = await createInvite(
+    env.db,
+    {
+      role: opts.role ?? "user",
+      email: opts.email ?? null,
+      createdBy: null,
+      expiresInHours: opts.expiresInHours ?? 24,
+    },
+    env.clock.now(),
+  );
+  return token;
+}
+
+export type RegisteredUser = {
+  userId: string;
+  email: string;
+  authKey: string;
+  registration: ReturnType<typeof registrationBody>;
+};
+
+export async function registerUser(
+  env: TestEnv,
+  email = `user-${randomUUID()}@example.com`,
+  opts: { role?: Role } = {},
+): Promise<RegisteredUser> {
+  const registration = registrationBody(email, await inviteToken(env, { role: opts.role }));
+  const res = await env.app.inject({
+    method: "POST",
+    url: "/api/v1/auth/register",
+    payload: registration,
+  });
+  if (res.statusCode !== 201) throw new Error(`register failed: ${res.body}`);
+  return { userId: res.json().userId, email, authKey: registration.authKey, registration };
 }
