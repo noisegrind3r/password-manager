@@ -61,7 +61,10 @@ export function twoFactorRoutes(app: FastifyInstance, ctx: Ctx): void {
     if (!pending) throw errors.conflict("There is no pending TOTP setup");
     const secret = openSecret(ctx.config.totpKey, pending.encryptedSecret);
     const step = verifyTotp(secret, code, now.getTime(), null);
-    if (step === null) throw errors.invalidTwoFactor();
+    if (step === null) {
+      await logEvent(ctx.db, now, auth.userId, "2fa_failed", requestMeta(req));
+      throw errors.invalidTwoFactor();
+    }
     const recoveryCodes = await ctx.db.transaction(async (tx) => {
       const enabled = await tx
         .update(totpSecrets)

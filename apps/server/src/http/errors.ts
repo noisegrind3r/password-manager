@@ -30,6 +30,28 @@ export const errors = {
   rateLimited: () => new AppError(429, "rate_limited", "Too many requests"),
 };
 
+/**
+ * Query errors carry bound parameters (ciphertexts, hashes) in `message` and `params`, so only
+ * names, codes and the underlying cause are logged for errors that wrap one.
+ */
+export function toLoggableError(error: unknown): Record<string, unknown> {
+  if (!(error instanceof Error)) return { name: typeof error };
+  const cause = (error as { cause?: unknown }).cause;
+  if (cause === undefined || cause === null) {
+    return {
+      name: error.name,
+      code: (error as { code?: unknown }).code,
+      message: error.message,
+      stack: error.stack,
+    };
+  }
+  const c = cause as { name?: unknown; message?: unknown; code?: unknown; stack?: unknown };
+  return {
+    name: error.name,
+    cause: { name: c.name, message: c.message, code: c.code, stack: c.stack },
+  };
+}
+
 function sendProblem(
   reply: FastifyReply,
   status: number,
@@ -54,7 +76,7 @@ export function installErrorHandler(app: FastifyInstance): void {
       // Malformed JSON, body too large, unsupported media type, ...
       return sendProblem(reply, status, "validation_error", error.message);
     }
-    request.log.error({ err: error }, "unhandled error");
+    request.log.error({ err: toLoggableError(error) }, "unhandled error");
     return sendProblem(reply, 500, "internal_error", "Internal server error");
   });
   app.setNotFoundHandler((_request, reply) => sendProblem(reply, 404, "not_found", "Not found"));

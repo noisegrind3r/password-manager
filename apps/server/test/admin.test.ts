@@ -164,6 +164,7 @@ describe("admin", () => {
     });
     const next = { registrationMode: "invite", require2fa: true };
     expect((await call("PUT", "/admin/settings", admin, next)).json()).toEqual(next);
+    await enableTotp(t, admin); // require2fa now also gates the admin routes
     const open = await call("PUT", "/admin/settings", admin, {
       registrationMode: "open",
       require2fa: false,

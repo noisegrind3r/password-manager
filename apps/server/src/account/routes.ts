@@ -7,12 +7,12 @@ import {
   type SessionInfo,
   UserSettings,
 } from "@pm/api";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { twoFactorStatus } from "../auth/second-factor";
 import { assertRecentReauth, getAuth, revokeOtherSessions } from "../auth/sessions";
 import type { Ctx } from "../context";
-import { securityEvents, sessions, users } from "../db/schema";
+import { authChallenges, securityEvents, sessions, users } from "../db/schema";
 import { logEvent, requestMeta } from "../events";
 import { errors } from "../http/errors";
 import { parse } from "../http/validate";
@@ -61,6 +61,7 @@ export function accountRoutes(app: FastifyInstance, ctx: Ctx): void {
         })
         .where(eq(users.id, auth.userId));
       await revokeOtherSessions(tx, auth.userId, auth.sessionId);
+      await tx.delete(authChallenges).where(eq(authChallenges.userId, auth.userId));
     });
     await logEvent(ctx.db, now, auth.userId, "password_changed", requestMeta(req));
     return reply.status(204).send();
@@ -91,7 +92,7 @@ export function accountRoutes(app: FastifyInstance, ctx: Ctx): void {
     const rows = await ctx.db
       .select()
       .from(sessions)
-      .where(eq(sessions.userId, auth.userId))
+      .where(and(eq(sessions.userId, auth.userId), gt(sessions.expiresAt, ctx.now())))
       .orderBy(desc(sessions.lastUsedAt));
     return rows.map((s) => ({
       id: s.id,

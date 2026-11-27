@@ -15,10 +15,10 @@ import {
   type TwoFactorChallenge,
   TwoFactorRequest,
 } from "@pm/api";
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, count, eq, gt, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { Ctx } from "../context";
-import { invites, sessions, type User, users } from "../db/schema";
+import { invites, securityEvents, sessions, type User, users } from "../db/schema";
 import { logEvent, type RequestMeta, requestMeta } from "../events";
 import { errors } from "../http/errors";
 import { AUTH_RATE_LIMIT } from "../http/rate-limit";
@@ -85,6 +85,28 @@ export async function completeLogin(
   return { status: "ok", userId: user.id, sessionToken, accountKeys: accountKeys(user) };
 }
 
+const SECOND_FACTOR_FAILURE_WINDOW_MS = 15 * 60_000;
+const MAX_SECOND_FACTOR_FAILURES = 10;
+
+/**
+ * Per-account throttle: failed second-factor attempts are counted across all challenges, so a
+ * fresh password login cannot reset the budget.
+ */
+async function assertSecondFactorBudget(ctx: Ctx, userId: string, now: Date): Promise<void> {
+  const since = new Date(now.getTime() - SECOND_FACTOR_FAILURE_WINDOW_MS);
+  const [row] = await ctx.db
+    .select({ failures: count() })
+    .from(securityEvents)
+    .where(
+      and(
+        eq(securityEvents.userId, userId),
+        eq(securityEvents.type, "2fa_failed"),
+        gt(securityEvents.createdAt, since),
+      ),
+    );
+  if ((row?.failures ?? 0) >= MAX_SECOND_FACTOR_FAILURES) throw errors.rateLimited();
+}
+
 /** Verifies the second factor for a challenge and consumes it exactly once. */
 async function passSecondFactor(
   ctx: Ctx,
@@ -93,6 +115,7 @@ async function passSecondFactor(
   meta: RequestMeta,
 ): Promise<void> {
   const now = ctx.now();
+  await assertSecondFactorBudget(ctx, challenge.userId, now);
   const ok = await verifySecondFactor(ctx, challenge.userId, body, challenge.webauthnChallenge);
   if (!ok) {
     await logEvent(ctx.db, now, challenge.userId, "2fa_failed", meta);

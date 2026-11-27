@@ -5,8 +5,8 @@ import type { Ctx } from "../context";
 import { errors } from "../http/errors";
 import { getInstanceSettings } from "../settings";
 
-/** When the administrator requires 2FA, the vault stays closed until a factor is set up. */
-export function requireVaultAccess(ctx: Ctx) {
+/** When the administrator requires 2FA, vault and admin stay closed until a factor is set up. */
+export function requireTwoFactorPolicy(ctx: Ctx) {
   return async (req: FastifyRequest): Promise<void> => {
     const settings = await getInstanceSettings(ctx.db);
     if (!settings.require2fa) return;

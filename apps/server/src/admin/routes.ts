@@ -8,7 +8,7 @@ import {
 } from "@pm/api";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { getAuth } from "../auth/sessions";
+import { assertRecentReauth, getAuth } from "../auth/sessions";
 import type { Ctx } from "../context";
 import {
   instanceSettings,
@@ -18,10 +18,12 @@ import {
   users,
   webauthnCredentials,
 } from "../db/schema";
+import { logEvent, requestMeta } from "../events";
 import { errors } from "../http/errors";
 import { parse } from "../http/validate";
 import { createInvite } from "../invites";
 import { getInstanceSettings } from "../settings";
+import { requireTwoFactorPolicy } from "../vault/access";
 
 function toInviteInfo(row: typeof invites.$inferSelect): InviteInfo {
   return {
@@ -38,6 +40,7 @@ export function adminRoutes(app: FastifyInstance, ctx: Ctx): void {
   app.addHook("onRequest", async (req) => {
     if (getAuth(req).role !== "admin") throw errors.forbidden();
   });
+  app.addHook("onRequest", requireTwoFactorPolicy(ctx));
 
   /**
    * Runs `change` for the target user. The active admin rows are locked first, so two admins
@@ -69,6 +72,7 @@ export function adminRoutes(app: FastifyInstance, ctx: Ctx): void {
 
   app.post("/admin/invites", async (req, reply) => {
     const body = parse(CreateInviteRequest, req.body ?? {});
+    if (body.role === "admin") assertRecentReauth(req, ctx.now());
     const { invite, token } = await createInvite(
       ctx.db,
       {
@@ -123,6 +127,7 @@ export function adminRoutes(app: FastifyInstance, ctx: Ctx): void {
 
   app.post("/admin/users/:id/disable", async (req, reply) => {
     const { id } = parse(IdParams, req.params);
+    assertRecentReauth(req, ctx.now());
     if (id === getAuth(req).userId) throw errors.conflict("You cannot disable your own account");
     await changeUser(id, async (tx) => {
       await tx.update(users).set({ disabledAt: ctx.now() }).where(eq(users.id, id));
@@ -144,12 +149,15 @@ export function adminRoutes(app: FastifyInstance, ctx: Ctx): void {
 
   app.delete("/admin/users/:id", async (req, reply) => {
     const { id } = parse(IdParams, req.params);
+    const now = ctx.now();
+    assertRecentReauth(req, now);
     if (id === getAuth(req).userId) {
       throw errors.conflict("Delete your own account from the account settings");
     }
     await changeUser(id, async (tx) => {
       await tx.delete(users).where(eq(users.id, id));
     });
+    await logEvent(ctx.db, now, null, "account_deleted", requestMeta(req));
     return reply.status(204).send();
   });
 
@@ -159,6 +167,7 @@ export function adminRoutes(app: FastifyInstance, ctx: Ctx): void {
   });
 
   app.put("/admin/settings", async (req): Promise<InstanceSettings> => {
+    assertRecentReauth(req, ctx.now());
     const body = parse(InstanceSettings, req.body);
     if (body.registrationMode === "open") {
       throw errors.validation(
