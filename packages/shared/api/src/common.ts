@@ -2,7 +2,7 @@ import { z } from "zod";
 
 /** Argon2id parameters. `m` is memory in KiB. The minimum equals the default on purpose. */
 export const KdfParams = z.object({
-  m: z.int().min(65536).max(4_194_304),
+  m: z.int().min(65536).max(1_048_576),
   t: z.int().min(3).max(20),
   p: z.literal(1),
 });

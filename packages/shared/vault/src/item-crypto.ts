@@ -1,3 +1,4 @@
+import { MAX_ITEM_DATA_BYTES } from "@pm/api";
 import {
   AAD,
   CryptoError,
@@ -25,15 +26,20 @@ export function sealItem(
 ): EncryptedItem {
   const parsed = ItemPayload.parse(payload);
   const itemKey = generateKey();
+  const encryptedData = encryptBlob(
+    itemKey,
+    utf8Encode(JSON.stringify(parsed)),
+    AAD.itemData(userId, itemId),
+  );
+  // Same bound as the server's `base64Blob(MAX_ITEM_DATA_BYTES)`, so a sealed item is never rejected.
+  if (encryptedData.length > Math.ceil(MAX_ITEM_DATA_BYTES / 3) * 4) {
+    throw new Error(`item is too large: encrypted data exceeds ${MAX_ITEM_DATA_BYTES} bytes`);
+  }
   return {
     id: itemId,
     type: parsed.type,
     encryptedItemKey: encryptBlob(userKey, itemKey, AAD.itemKey(userId, itemId)),
-    encryptedData: encryptBlob(
-      itemKey,
-      utf8Encode(JSON.stringify(parsed)),
-      AAD.itemData(userId, itemId),
-    ),
+    encryptedData,
   };
 }
 

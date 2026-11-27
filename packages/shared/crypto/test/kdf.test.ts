@@ -38,6 +38,10 @@ describe("key derivation", () => {
     );
   });
 
+  test("refuses a memory cost above the ceiling", () => {
+    expect(() => deriveMasterKey("pw", SALT, { m: 1_048_577, t: 3, p: 1 })).toThrow(CryptoError);
+  });
+
   test("refuses a salt of the wrong length", () => {
     expect(() => deriveMasterKey("pw", new Uint8Array(8), PARAMS)).toThrow(CryptoError);
   });

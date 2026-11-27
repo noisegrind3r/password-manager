@@ -39,6 +39,17 @@ describe("account keys", () => {
     ).toThrow(CryptoError);
   });
 
+  test("malformed base64 from the server surfaces as CryptoError", () => {
+    const { material } = createAccount("master password 1");
+    expect(() =>
+      deriveLoginKeys("master password 1", "!!not base64!!", material.kdfParams),
+    ).toThrow(CryptoError);
+    const login = deriveLoginKeys("master password 1", material.kdfSalt, material.kdfParams);
+    expect(() => unlockAccount(login.encKey, { ...material, publicKey: "!!not base64!!" })).toThrow(
+      CryptoError,
+    );
+  });
+
   test("rewrapUserKey keeps the userKey and changes salt and authKey", () => {
     const { material, keys } = createAccount("old password");
     const rewrapped = rewrapUserKey("new password", keys.userKey);

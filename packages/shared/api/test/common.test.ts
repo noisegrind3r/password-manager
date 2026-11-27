@@ -35,6 +35,10 @@ describe("KdfParams", () => {
   test("accepts the defaults", () => {
     expect(KdfParams.parse(DEFAULT_KDF_PARAMS)).toEqual({ m: 65536, t: 3, p: 1 });
   });
+  test("rejects memory above 1 GiB", () => {
+    expect(KdfParams.safeParse({ m: 1_048_576, t: 3, p: 1 }).success).toBe(true);
+    expect(KdfParams.safeParse({ m: 1_048_577, t: 3, p: 1 }).success).toBe(false);
+  });
   test("rejects parameters weaker than the defaults", () => {
     expect(KdfParams.safeParse({ m: 1024, t: 3, p: 1 }).success).toBe(false);
     expect(KdfParams.safeParse({ m: 65536, t: 1, p: 1 }).success).toBe(false);

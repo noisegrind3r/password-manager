@@ -26,6 +26,15 @@ export type WrappedAccountKeys = {
 export type AccountKeys = { userKey: Uint8Array; publicKey: Uint8Array; privateKey: Uint8Array };
 export type LoginKeys = { encKey: Uint8Array; authKey: string };
 
+/** Untrusted server input: malformed base64 must surface as a CryptoError, not a raw Error. */
+function decodeBase64(value: string, what: string): Uint8Array {
+  try {
+    return fromBase64(value);
+  } catch {
+    throw new CryptoError(`${what} is not valid base64`);
+  }
+}
+
 export function deriveLoginKeys(
   masterPassword: string,
   kdfSalt: string,
@@ -33,7 +42,7 @@ export function deriveLoginKeys(
 ): LoginKeys {
   const masterKey = deriveMasterKey(
     masterPassword.normalize("NFKC"),
-    fromBase64(kdfSalt),
+    decodeBase64(kdfSalt, "KDF salt"),
     kdfParams,
   );
   const { encKey, authKey } = deriveSubkeys(masterKey);
@@ -65,7 +74,7 @@ export function createAccount(
 export function unlockAccount(encKey: Uint8Array, wrapped: WrappedAccountKeys): AccountKeys {
   const userKey = decryptBlob(encKey, wrapped.protectedUserKey, AAD.userKey);
   const privateKey = decryptBlob(userKey, wrapped.encryptedPrivateKey, AAD.privateKey);
-  const publicKey = fromBase64(wrapped.publicKey);
+  const publicKey = decodeBase64(wrapped.publicKey, "public key");
   const derived = lib().crypto_scalarmult_base(privateKey);
   if (publicKey.length !== derived.length || !lib().memcmp(publicKey, derived)) {
     throw new CryptoError("public key does not match the private key");

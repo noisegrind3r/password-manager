@@ -59,6 +59,16 @@ describe("sealItem / openItem", () => {
     expect(() => openItem(userKey, USER, { ...sealed, type: "note" })).toThrow(CryptoError);
   });
 
+  test("refuses to seal an item whose encrypted data exceeds the server limit", () => {
+    const userKey = generateKey();
+    const uri = { uri: `https://example.com/${"a".repeat(1900)}`, match: "host" as const };
+    const huge: ItemPayload = {
+      ...login,
+      login: { ...login.login, uris: Array.from({ length: 50 }, () => uri) },
+    };
+    expect(() => sealItem(userKey, USER, uuidv7(), huge)).toThrow(/too large/);
+  });
+
   test("refuses to seal an invalid payload", () => {
     const userKey = generateKey();
     expect(() => sealItem(userKey, USER, uuidv7(), { ...login, name: "" })).toThrow();
