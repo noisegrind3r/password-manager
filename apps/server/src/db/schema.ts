@@ -1,0 +1,187 @@
+import type { DeviceType, KdfParams, Role, SecurityEventType, UserSettings } from "@pm/api";
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  boolean,
+  check,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
+const revision = (name: string) => bigint(name, { mode: "number" });
+const userRef = (name: string) =>
+  uuid(name)
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" });
+
+export type ItemType = "login" | "note";
+export type ChallengeKind = "login" | "reauth" | "webauthn_register";
+
+export const users = pgTable("users", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  email: text("email").notNull().unique(), // stored normalized (trim + lowercase)
+  emailVerified: boolean("email_verified").notNull().default(false),
+  kdfSalt: text("kdf_salt").notNull(),
+  kdfParams: jsonb("kdf_params").$type<KdfParams>().notNull(),
+  authHash: text("auth_hash").notNull(),
+  protectedUserKey: text("protected_user_key").notNull(),
+  publicKey: text("public_key").notNull(),
+  encryptedPrivateKey: text("encrypted_private_key").notNull(),
+  role: text("role").$type<Role>().notNull().default("user"),
+  disabledAt: ts("disabled_at"),
+  vaultRevision: revision("vault_revision").notNull().default(0),
+  /** Revision of the last hard delete; clients behind it must take a full snapshot. */
+  purgeRevision: revision("purge_revision").notNull().default(0),
+  settings: jsonb("settings").$type<UserSettings>().notNull(),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+export type User = typeof users.$inferSelect;
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: userRef("user_id"),
+    tokenHash: text("token_hash").notNull().unique(),
+    deviceName: text("device_name").notNull(),
+    deviceType: text("device_type").$type<DeviceType>().notNull(),
+    reauthUntil: ts("reauth_until"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    lastUsedAt: ts("last_used_at").notNull(),
+    expiresAt: ts("expires_at").notNull(),
+  },
+  (t) => [index("sessions_user_idx").on(t.userId)],
+);
+
+export const totpSecrets = pgTable("totp_secrets", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  encryptedSecret: text("encrypted_secret").notNull(),
+  lastUsedStep: bigint("last_used_step", { mode: "number" }),
+  enabledAt: ts("enabled_at"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export const webauthnCredentials = pgTable(
+  "webauthn_credentials",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: userRef("user_id"),
+    credentialId: text("credential_id").notNull().unique(), // base64url
+    publicKey: text("public_key").notNull(), // base64url COSE key
+    signCount: bigint("sign_count", { mode: "number" }).notNull(),
+    transports: jsonb("transports").$type<string[]>().notNull(),
+    name: text("name").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    lastUsedAt: ts("last_used_at"),
+  },
+  (t) => [index("webauthn_user_idx").on(t.userId)],
+);
+
+export const recoveryCodes = pgTable(
+  "recovery_codes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: userRef("user_id"),
+    codeHash: text("code_hash").notNull(),
+    usedAt: ts("used_at"),
+  },
+  (t) => [index("recovery_user_idx").on(t.userId)],
+);
+
+export const invites = pgTable("invites", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tokenHash: text("token_hash").notNull().unique(),
+  role: text("role").$type<Role>().notNull().default("user"),
+  email: text("email"),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  usedBy: uuid("used_by").references(() => users.id, { onDelete: "set null" }),
+  usedAt: ts("used_at"),
+  expiresAt: ts("expires_at").notNull(),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export const authChallenges = pgTable(
+  "auth_challenges",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    kind: text("kind").$type<ChallengeKind>().notNull(),
+    userId: userRef("user_id"),
+    sessionId: uuid("session_id").references(() => sessions.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").unique(),
+    webauthnChallenge: text("webauthn_challenge"),
+    deviceName: text("device_name"),
+    deviceType: text("device_type").$type<DeviceType>(),
+    attempts: integer("attempts").notNull().default(0),
+    expiresAt: ts("expires_at").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("auth_challenges_user_idx").on(t.userId)],
+);
+
+export const folders = pgTable(
+  "folders",
+  {
+    id: uuid("id").primaryKey(), // generated by the client (used in AAD)
+    userId: userRef("user_id"),
+    encryptedName: text("encrypted_name").notNull(),
+    revision: revision("revision").notNull(),
+    createdAt: ts("created_at").notNull(),
+    updatedAt: ts("updated_at").notNull(),
+    deletedAt: ts("deleted_at"),
+  },
+  (t) => [index("folders_user_rev_idx").on(t.userId, t.revision)],
+);
+export type FolderRow = typeof folders.$inferSelect;
+
+export const items = pgTable(
+  "items",
+  {
+    id: uuid("id").primaryKey(), // generated by the client (used in AAD)
+    userId: userRef("user_id"),
+    folderId: uuid("folder_id").references(() => folders.id, { onDelete: "set null" }),
+    type: text("type").$type<ItemType>().notNull(),
+    encryptedItemKey: text("encrypted_item_key").notNull(),
+    encryptedData: text("encrypted_data").notNull(),
+    revision: revision("revision").notNull(),
+    createdAt: ts("created_at").notNull(),
+    updatedAt: ts("updated_at").notNull(),
+    deletedAt: ts("deleted_at"),
+  },
+  (t) => [index("items_user_rev_idx").on(t.userId, t.revision)],
+);
+export type ItemRow = typeof items.$inferSelect;
+
+export const securityEvents = pgTable(
+  "security_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    type: text("type").$type<SecurityEventType>().notNull(),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("security_events_user_idx").on(t.userId, t.createdAt)],
+);
+
+export const instanceSettings = pgTable(
+  "instance_settings",
+  {
+    id: integer("id").primaryKey().default(1),
+    registrationMode: text("registration_mode")
+      .$type<"invite" | "open">()
+      .notNull()
+      .default("invite"),
+    require2fa: boolean("require_2fa").notNull().default(false),
+  },
+  (t) => [check("instance_settings_singleton", sql`${t.id} = 1`)],
+);
