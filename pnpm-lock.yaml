@@ -247,6 +247,22 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
 
+  packages/shared/client:
+    dependencies:
+      '@pm/api':
+        specifier: workspace:*
+        version: link:../api
+      '@pm/crypto':
+        specifier: workspace:*
+        version: link:../crypto
+      '@pm/vault':
+        specifier: workspace:*
+        version: link:../vault
+    devDependencies:
+      '@pm/server':
+        specifier: workspace:*
+        version: link:../../../apps/server
+
   packages/shared/crypto:
     dependencies:
       '@pm/api':

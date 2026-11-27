@@ -1,0 +1,122 @@
+import { createAccount, deriveLoginKeys } from "@pm/crypto";
+import { describe, expect, test } from "vitest";
+import {
+  ApiError,
+  createApiClient,
+  isApiError,
+  localStorageTokenStore,
+  memoryTokenStore,
+  NetworkError,
+} from "../src/index";
+import { useServer } from "./helpers";
+
+const env = useServer();
+const client = (token: string | null = null) => {
+  const tokens = memoryTokenStore(token);
+  return { tokens, api: createApiClient({ baseUrl: env.server.baseUrl, tokenStore: tokens }) };
+};
+
+async function registerAndLogin() {
+  const { api, tokens } = client();
+  const email = "alice@example.com";
+  const { material } = createAccount("correct horse battery staple 1");
+  await api.register({ email, ...material, inviteToken: await env.server.createInvite() });
+  const pre = await api.prelogin(email);
+  const { authKey } = deriveLoginKeys("correct horse battery staple 1", pre.kdfSalt, pre.kdfParams);
+  const login = await api.login({ email, authKey, deviceName: "Vitest", deviceType: "web" });
+  if (login.status !== "ok") throw new Error("expected ok");
+  tokens.set(login.sessionToken);
+  return { api, tokens, email };
+}
+
+describe("ApiClient", () => {
+  test("calls public endpoints without a token and authenticated ones with it", async () => {
+    const { api } = await registerAndLogin();
+    const account = await api.account();
+    expect(account.email).toBe("alice@example.com");
+    expect((await api.sync()).full).toBe(true);
+  });
+
+  test("maps problem documents to ApiError without the RFC fields in extra", async () => {
+    const { api } = client();
+    const error = await api
+      .login({
+        email: "ghost@example.com",
+        authKey: btoa("x".repeat(32)),
+        deviceName: "d",
+        deviceType: "web",
+      })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 401, code: "invalid_credentials" });
+    expect(isApiError(error, "invalid_credentials")).toBe(true);
+    expect(Object.keys((error as ApiError).extra)).not.toContain("code");
+  });
+
+  test("clears the stored token when the session has expired", async () => {
+    const { api, tokens } = client("not-a-real-token");
+    await expect(api.account()).rejects.toMatchObject({ code: "session_expired" });
+    expect(tokens.get()).toBeNull();
+  });
+
+  test("exposes Retry-After on rate limiting", async () => {
+    const { api } = client();
+    let limited: unknown;
+    for (let i = 0; i < 40 && !limited; i++) {
+      await api.prelogin(`probe${i}@example.com`).catch((e: unknown) => {
+        limited = e;
+      });
+    }
+    expect(limited).toMatchObject({ status: 429, code: "rate_limited" });
+    expect((limited as ApiError).extra.retryAfter).toBeGreaterThan(0);
+  });
+
+  test("raises NetworkError when the server is unreachable", async () => {
+    const api = createApiClient({
+      baseUrl: "http://127.0.0.1:1/api/v1",
+      tokenStore: memoryTokenStore(),
+    });
+    await expect(api.prelogin("a@example.com")).rejects.toBeInstanceOf(NetworkError);
+  });
+
+  test("sends If-Match on item updates and returns the server conflict", async () => {
+    const { api } = await registerAndLogin();
+    const id = crypto.randomUUID();
+    const blob = (n: number) => btoa("y".repeat(n));
+    const created = await api.createItem({
+      id,
+      type: "note",
+      folderId: null,
+      encryptedItemKey: blob(73),
+      encryptedData: blob(100),
+    });
+    const body = {
+      type: "note" as const,
+      folderId: null,
+      encryptedItemKey: blob(73),
+      encryptedData: blob(90),
+    };
+    const updated = await api.updateItem(id, created.revision, body);
+    expect(updated.revision).toBeGreaterThan(created.revision);
+    const stale = await api.updateItem(id, created.revision, body).catch((e: unknown) => e);
+    expect(stale).toMatchObject({ code: "conflict" });
+    expect((stale as ApiError).extra.current).toMatchObject({ id, revision: updated.revision });
+  });
+});
+
+describe("TokenStore", () => {
+  test("localStorageTokenStore reads, writes and removes its key", () => {
+    const map = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => void map.set(k, v),
+      removeItem: (k: string) => void map.delete(k),
+    };
+    const store = localStorageTokenStore(storage);
+    expect(store.get()).toBeNull();
+    store.set("abc");
+    expect(map.get("pm.session")).toBe("abc");
+    store.set(null);
+    expect(map.has("pm.session")).toBe(false);
+  });
+});
