@@ -24,3 +24,17 @@ export class NetworkError extends Error {
 export function isApiError(error: unknown, code?: ErrorCode): error is ApiError {
   return error instanceof ApiError && (code === undefined || error.code === code);
 }
+
+export class WrongPasswordError extends Error {
+  constructor() {
+    super("the master password is not correct");
+    this.name = "WrongPasswordError";
+  }
+}
+
+export class VaultLockedError extends Error {
+  constructor() {
+    super("the vault is locked");
+    this.name = "VaultLockedError";
+  }
+}
