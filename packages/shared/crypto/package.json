@@ -7,11 +7,16 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "test": "vitest run",
+    "test": "vitest run && vitest run --config vitest.browser.config.ts",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
     "@pm/api": "workspace:*",
     "libsodium-wrappers-sumo": "0.8.4"
+  },
+  "devDependencies": {
+    "@vitest/browser": "5.1.2",
+    "@vitest/browser-playwright": "5.1.2",
+    "playwright": "1.65.1"
   }
 }

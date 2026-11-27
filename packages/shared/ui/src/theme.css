@@ -1,0 +1,42 @@
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-surface: var(--pm-surface);
+  --color-surface-2: var(--pm-surface-2);
+  --color-fg: var(--pm-fg);
+  --color-muted: var(--pm-muted);
+  --color-border: var(--pm-border);
+  --color-accent: var(--pm-accent);
+  --color-accent-fg: var(--pm-accent-fg);
+  --color-danger: var(--pm-danger);
+  --color-warning: var(--pm-warning);
+  --color-success: var(--pm-success);
+}
+
+:root {
+  color-scheme: light;
+  --pm-surface: #ffffff;
+  --pm-surface-2: #f4f5f7;
+  --pm-fg: #14171f;
+  --pm-muted: #5d6472;
+  --pm-border: #d8dbe2;
+  --pm-accent: #2f5fdc;
+  --pm-accent-fg: #ffffff;
+  --pm-danger: #c62f2f;
+  --pm-warning: #a15c00;
+  --pm-success: #1d7a3a;
+}
+
+.dark {
+  color-scheme: dark;
+  --pm-surface: #12151b;
+  --pm-surface-2: #1b1f27;
+  --pm-fg: #e8eaf0;
+  --pm-muted: #9aa1ae;
+  --pm-border: #2c313c;
+  --pm-accent: #6f93ff;
+  --pm-accent-fg: #0b0d12;
+  --pm-danger: #ff6b6b;
+  --pm-warning: #f2b45a;
+  --pm-success: #57c27a;
+}
