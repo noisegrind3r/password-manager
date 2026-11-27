@@ -52,12 +52,13 @@ Self-hosted менеджер паролей для себя, семьи или �
 | Язык | TypeScript везде |
 | Монорепо | pnpm workspaces |
 | Криптография | libsodium (`libsodium-wrappers-sumo`, WASM): Argon2id, XChaCha20-Poly1305, BLAKE2b KDF, X25519 |
-| Сервер | Fastify, Zod, Drizzle ORM + drizzle-kit, PostgreSQL, `@simplewebauthn/server`, `otplib`, `pino` |
+| Сервер | Fastify, Zod, Drizzle ORM + drizzle-kit, PostgreSQL, `@simplewebauthn/server`, `pino`; TOTP — собственная реализация RFC 6238 |
 | Веб | React + Vite |
 | Расширение | Chrome Manifest V3, WXT (Vite), React для popup |
 | Вспомогательные | `papaparse` (CSV), `tldts` (Public Suffix List), `zxcvbn` (оценка пароля) |
 | Деплой | docker compose: Caddy (TLS, статика, заголовки), server, postgres, backup (cron + pg_dump + age + rclone) |
 | Тесты | Vitest, Testcontainers, Playwright |
+| Линтер и форматтер | Biome (typescript-eslint не поддерживает TypeScript 7) |
 | CI | GitHub Actions |
 
 ## 3. Архитектура
@@ -133,7 +134,7 @@ folder name                    encryptedName       = AEAD(userKey, name,     AAD
 1. Режим инстанса `registration_mode`: `invite` (по умолчанию) или `open`. В режиме `invite` нужен действующий инвайт-токен.
 2. Клиент проверяет мастер-пароль (4.2), генерирует `kdfSalt`, `userKey` и пару X25519, выводит ключи.
 3. `POST /auth/register {email, kdfSalt, kdfParams, authKey, protectedUserKey, publicKey, encryptedPrivateKey, inviteToken?}`.
-4. Если настроен SMTP, сервер отправляет письмо для подтверждения email. Без SMTP `email_verified` выставляется по инвайту. Режим `open` можно включить, только если настроен SMTP, и вход разрешается после подтверждения email.
+4. Если настроен SMTP, сервер отправляет письмо для подтверждения email. Без SMTP `email_verified` выставляется по инвайту. Режим `open` можно включить, только если настроен SMTP, и вход разрешается после подтверждения email. SMTP и подтверждение email в этап 1 не входят: до их появления сервер отклоняет `registration_mode = open`.
 5. Если `require_2fa = true`, после входа доступ к хранилищу закрыт, пока пользователь не настроит 2FA.
 6. Клиент предлагает распечатать «аварийный лист» и явно предупреждает, что мастер-пароль восстановить нельзя.
 
@@ -145,16 +146,16 @@ folder name                    encryptedName       = AEAD(userKey, name,     AAD
 POST /auth/prelogin {email}  → {kdfSalt, kdfParams}
      Для неизвестного email: kdfSalt = HMAC(SERVER_SECRET, email)[:16], параметры по умолчанию.
 POST /auth/login {email, authKey, deviceName, deviceType}
-     → без 2FA: {sessionToken, protectedUserKey, encryptedPrivateKey, publicKey}
-     → с 2FA:   {challengeToken (TTL 5 мин), methods: ["totp","webauthn","recovery"]}
-POST /auth/2fa {challengeToken, method, code | webauthnAssertion} → как успешный login
+     → без 2FA: 200 {status: "ok", userId, sessionToken, accountKeys: {protectedUserKey, encryptedPrivateKey, publicKey}}
+     → с 2FA:   200 {status: "two_factor_required", challengeToken (TTL 5 мин), methods, webauthnOptions?}
+POST /auth/2fa {challengeToken, method, code | assertion} → как успешный login
 ```
 
 - Неверный пароль и неизвестный email дают одинаковый ответ `invalid_credentials`. Время ответа выравнивается вычислением хэша по фиктивному значению.
-- **TOTP:** `otplib`, шаг 30 с, окно ±1. `last_used_step` защищает от повторного использования кода. Секрет шифруется ключом `TOTP_ENCRYPTION_KEY`.
+- **TOTP:** RFC 6238 (HMAC-SHA1, 6 цифр), шаг 30 с, окно ±1. `last_used_step` защищает от повторного использования кода. Секрет шифруется ключом `TOTP_ENCRYPTION_KEY`.
 - **WebAuthn:** `@simplewebauthn/server`, `userVerification: preferred`, у пользователя может быть несколько аутентификаторов с именами. Проверяется `sign_count`.
 - **Recovery-коды:** 10 штук, хранятся хэшами, одноразовые. Пользователю показывается остаток, коды можно перевыпустить.
-- **Rate limiting:** на `prelogin`, `login`, `register`, `2fa` по IP и по аккаунту с экспоненциальной задержкой. На один `challengeToken` не больше 5 попыток.
+- **Rate limiting:** на `prelogin`, `login`, `register`, `2fa` и `reauth` по IP (30 запросов в минуту). Плюс блокировка по email: 10 неудачных проверок `authKey` за 15 минут, одинаково для существующих и несуществующих адресов. На один `challengeToken` не больше 5 попыток.
 
 ### 5.3 Сессия и блокировка
 
@@ -163,10 +164,10 @@ POST /auth/2fa {challengeToken, method, code | webauthnAssertion} → как у�
 
 ### 5.4 Чувствительные операции
 
-Смена мастер-пароля, отключение или изменение 2FA, перевыпуск recovery-кодов, удаление аккаунта и любой экспорт требуют повторной проверки: `authKey` плюс 2FA (если включена) в теле запроса. Иначе сервер отвечает `reauth_required`.
+Смена мастер-пароля, включение, изменение и отключение 2FA, перевыпуск recovery-кодов, удаление аккаунта и любой экспорт требуют недавней повторной проверки, иначе сервер отвечает `reauth_required`. Проверка — это 5-минутное окно на сессии (`sessions.reauth_until`). Окно открывают вход и `POST /account/reauth {authKey}`: если включена 2FA, он возвращает challenge, который подтверждается через `POST /account/reauth/2fa`.
 
-- **Смена мастер-пароля:** клиент выводит новые ключи и перешифровывает только `userKey`. Отправляет `{currentAuthKey, 2fa, newKdfSalt, newKdfParams, newAuthKey, newProtectedUserKey}`. Сервер отзывает все сессии, кроме текущей.
-- **Удаление аккаунта** физически удаляет все данные пользователя. Запись в `security_events` обезличивается.
+- **Смена мастер-пароля:** клиент выводит новые ключи и перешифровывает только `userKey`. Отправляет `{kdfSalt, kdfParams, authKey, protectedUserKey}` (новые значения) в открытом окне повторной проверки. Сервер отзывает все сессии, кроме текущей.
+- **Удаление аккаунта** физически удаляет все данные пользователя, включая его `security_events`. Остаётся одна обезличенная запись `account_deleted`. Последний активный администратор удалить свой аккаунт не может.
 
 ### 5.5 Администрирование
 
@@ -176,8 +177,9 @@ POST /auth/2fa {challengeToken, method, code | webauthnAssertion} → как у�
 
 | Таблица | Поля |
 |---|---|
-| `users` | `id uuid, email citext unique, email_verified, kdf_salt, kdf_params jsonb, auth_hash, protected_user_key, public_key, encrypted_private_key, role (user\|admin), disabled_at, vault_revision bigint, settings jsonb, created_at, updated_at` |
-| `sessions` | `id, user_id, token_hash, device_name, device_type (web\|extension\|mobile), created_at, last_used_at, expires_at` |
+| `users` | `id uuid, email text unique (нормализованный: trim + lowercase), email_verified, kdf_salt, kdf_params jsonb, auth_hash, protected_user_key, public_key, encrypted_private_key, role (user\|admin), disabled_at, vault_revision bigint, purge_revision bigint, settings jsonb, created_at, updated_at` |
+| `sessions` | `id, user_id, token_hash, device_name, device_type (web\|extension\|mobile), reauth_until, created_at, last_used_at, expires_at` |
+| `auth_challenges` | `id, kind (login\|reauth\|webauthn_register), user_id, session_id?, token_hash?, webauthn_challenge?, device_name?, device_type?, attempts, expires_at, created_at` |
 | `totp_secrets` | `user_id PK, encrypted_secret, last_used_step, enabled_at` |
 | `webauthn_credentials` | `id, user_id, credential_id unique, public_key, sign_count, transports, name, created_at, last_used_at` |
 | `recovery_codes` | `id, user_id, code_hash, used_at` |
@@ -233,7 +235,8 @@ vault     GET  /sync?since=<revision>
           POST /items/:id/restore              DELETE /items/:id?permanent=true
           POST /items/batch                    (до 5000 записей, одна транзакция)
           POST /folders    PUT /folders/:id    DELETE /folders/:id
-export    POST /account/export-auth            (повторная проверка перед экспортом, пишет событие)
+reauth    POST /account/reauth | /account/reauth/2fa   (открывает 5-минутное окно повторной проверки)
+export    POST /account/export-auth            (требует окно повторной проверки, пишет событие export)
 admin     GET|POST /admin/invites   DELETE /admin/invites/:id
           GET /admin/users   POST /admin/users/:id/disable | /enable   DELETE /admin/users/:id
           GET|PUT /admin/settings
@@ -247,7 +250,7 @@ health    GET /health
 ### 7.1 Синхронизация
 
 - Любое изменение в одной транзакции увеличивает `users.vault_revision` и записывает новое значение в `revision` изменённой строки.
-- `GET /sync?since=<rev>` возвращает папки и записи с `revision > since` (включая tombstone с `deletedAt`) и текущую `revision`. Без `since` возвращается полный снимок. Вместе с ним приходят `protectedUserKey`, `kdfParams` и `settings`, чтобы клиент заметил смену мастер-пароля или настроек на другом устройстве.
+- `GET /sync?since=<rev>` возвращает папки и записи с `revision > since` (включая tombstone с `deletedAt`) и текущую `revision`. Полный снимок (`full: true`) возвращается без `since`, а также когда `since < purge_revision` (было жёсткое удаление) или `since` больше текущей ревизии (сервер восстановлен из бэкапа). Вместе с ним приходят `protectedUserKey`, `kdfParams` и `settings`, чтобы клиент заметил смену мастер-пароля или настроек на другом устройстве.
 - `PUT /items/:id` и `PUT /folders/:id` требуют `If-Match: <revision>`. При несовпадении сервер отвечает `409 conflict` с актуальной версией, клиент предлагает выбрать «мою» или «серверную».
 - Клиенты синхронизируются при разблокировке, при открытии popup, после своих изменений и каждые 5 минут, пока хранилище разблокировано.
 
@@ -372,7 +375,11 @@ Content script никогда не получает ключи и список �
 | `code` | HTTP | Поведение клиента |
 |---|---|---|
 | `invalid_credentials` | 401 | Общее сообщение о неверных данных |
-| `two_factor_required` | 401 | Экран 2FA |
+| `invalid_two_factor` | 401 | Неверный второй фактор или истёкший challenge |
+| `invalid_invite` | 400 | Инвайт недействителен |
+| `account_disabled` | 403 | Сообщение «Аккаунт отключён администратором» |
+| `two_factor_setup_required` | 403 | Экран настройки 2FA (политика инстанса) |
+| `internal_error` | 500 | Общее сообщение об ошибке |
 | `reauth_required` | 403 | Запрос мастер-пароля и 2FA |
 | `session_expired` | 401 | Повторный вход. Локальный зашифрованный кэш сохраняется. |
 | `forbidden` | 403 | Сообщение «Нет доступа» |
@@ -399,7 +406,7 @@ Content script никогда не получает ключи и список �
 - **Секреты:** `SERVER_SECRET` и `TOTP_ENCRYPTION_KEY` генерирует `server init` в `.env`. `.env` в `.gitignore`.
 - **Авторизация:** фильтр по `user_id` из сессии встроен в слой доступа к данным (`items` и `folders` без него недоступны), а не в обработчики.
 - **Сравнения секретов** в постоянном времени.
-- **Зависимости:** lockfile, `pnpm audit` в CI. Криптография только через libsodium.
+- **Зависимости:** lockfile, `pnpm audit` в CI. Клиентская криптография только через `@pm/crypto` (libsodium). Серверная собрана в `apps/server/src/security/`: libsodium плюс `node:crypto` для SHA-256 и HMAC-SHA1 (TOTP).
 
 ## 13. Тестирование
 
