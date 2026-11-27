@@ -1,0 +1,17 @@
+{
+  "name": "@pm/crypto",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@pm/api": "workspace:*",
+    "libsodium-wrappers-sumo": "0.8.4"
+  }
+}

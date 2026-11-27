@@ -1,0 +1,89 @@
+import { DEFAULT_KDF_PARAMS, type KdfParams } from "@pm/api";
+import { AAD } from "./aad";
+import { decryptBlob, encryptBlob, generateKey } from "./aead";
+import { fromBase64, randomBytes, toBase64 } from "./encoding";
+import { CryptoError } from "./errors";
+import { deriveMasterKey, deriveSubkeys, SALT_BYTES } from "./kdf";
+import { lib } from "./sodium";
+
+/** What the client sends to the server at registration. */
+export type RegistrationMaterial = {
+  kdfSalt: string;
+  kdfParams: KdfParams;
+  authKey: string;
+  protectedUserKey: string;
+  publicKey: string;
+  encryptedPrivateKey: string;
+};
+
+/** The wrapped key material the server returns at login and sync. */
+export type WrappedAccountKeys = {
+  protectedUserKey: string;
+  encryptedPrivateKey: string;
+  publicKey: string;
+};
+
+export type AccountKeys = { userKey: Uint8Array; publicKey: Uint8Array; privateKey: Uint8Array };
+export type LoginKeys = { encKey: Uint8Array; authKey: string };
+
+export function deriveLoginKeys(
+  masterPassword: string,
+  kdfSalt: string,
+  kdfParams: KdfParams,
+): LoginKeys {
+  const masterKey = deriveMasterKey(
+    masterPassword.normalize("NFKC"),
+    fromBase64(kdfSalt),
+    kdfParams,
+  );
+  const { encKey, authKey } = deriveSubkeys(masterKey);
+  lib().memzero(masterKey);
+  return { encKey, authKey: toBase64(authKey) };
+}
+
+export function createAccount(
+  masterPassword: string,
+  kdfParams: KdfParams = DEFAULT_KDF_PARAMS,
+): { material: RegistrationMaterial; keys: AccountKeys } {
+  const kdfSalt = toBase64(randomBytes(SALT_BYTES));
+  const { encKey, authKey } = deriveLoginKeys(masterPassword, kdfSalt, kdfParams);
+  const userKey = generateKey();
+  const { publicKey, privateKey } = lib().crypto_box_keypair();
+  return {
+    material: {
+      kdfSalt,
+      kdfParams,
+      authKey,
+      protectedUserKey: encryptBlob(encKey, userKey, AAD.userKey),
+      publicKey: toBase64(publicKey),
+      encryptedPrivateKey: encryptBlob(userKey, privateKey, AAD.privateKey),
+    },
+    keys: { userKey, publicKey, privateKey },
+  };
+}
+
+export function unlockAccount(encKey: Uint8Array, wrapped: WrappedAccountKeys): AccountKeys {
+  const userKey = decryptBlob(encKey, wrapped.protectedUserKey, AAD.userKey);
+  const privateKey = decryptBlob(userKey, wrapped.encryptedPrivateKey, AAD.privateKey);
+  const publicKey = fromBase64(wrapped.publicKey);
+  const derived = lib().crypto_scalarmult_base(privateKey);
+  if (publicKey.length !== derived.length || !lib().memcmp(publicKey, derived)) {
+    throw new CryptoError("public key does not match the private key");
+  }
+  return { userKey, publicKey, privateKey };
+}
+
+export function rewrapUserKey(
+  newMasterPassword: string,
+  userKey: Uint8Array,
+  kdfParams: KdfParams = DEFAULT_KDF_PARAMS,
+): { kdfSalt: string; kdfParams: KdfParams; authKey: string; protectedUserKey: string } {
+  const kdfSalt = toBase64(randomBytes(SALT_BYTES));
+  const { encKey, authKey } = deriveLoginKeys(newMasterPassword, kdfSalt, kdfParams);
+  return {
+    kdfSalt,
+    kdfParams,
+    authKey,
+    protectedUserKey: encryptBlob(encKey, userKey, AAD.userKey),
+  };
+}
