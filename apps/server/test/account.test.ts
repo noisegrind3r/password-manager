@@ -185,4 +185,16 @@ describe("account deletion", () => {
     const admin = await registerAndLogin(t, { role: "admin" });
     expect((await call("DELETE", "/account", admin)).statusCode).toBe(409);
   });
+
+  test("concurrent deletions by two administrators leave exactly one", async () => {
+    const a = await registerAndLogin(t, { role: "admin" });
+    const b = await registerAndLogin(t, { role: "admin" });
+    const codes = (
+      await Promise.all([call("DELETE", "/account", a), call("DELETE", "/account", b)])
+    )
+      .map((r) => r.statusCode)
+      .sort();
+    expect(codes).toEqual([204, 409]);
+    expect(await t.db.select().from(users).where(eq(users.role, "admin"))).toHaveLength(1);
+  });
 });

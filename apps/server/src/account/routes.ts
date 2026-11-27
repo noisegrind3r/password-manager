@@ -7,7 +7,7 @@ import {
   type SessionInfo,
   UserSettings,
 } from "@pm/api";
-import { and, count, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { twoFactorStatus } from "../auth/second-factor";
 import { assertRecentReauth, getAuth, revokeOtherSessions } from "../auth/sessions";
@@ -71,11 +71,12 @@ export function accountRoutes(app: FastifyInstance, ctx: Ctx): void {
     const auth = assertRecentReauth(req, now);
     await ctx.db.transaction(async (tx) => {
       if (auth.role === "admin") {
-        const [admins] = await tx
-          .select({ active: count() })
+        const admins = await tx
+          .select({ id: users.id })
           .from(users)
-          .where(and(eq(users.role, "admin"), isNull(users.disabledAt)));
-        if ((admins?.active ?? 0) <= 1) {
+          .where(and(eq(users.role, "admin"), isNull(users.disabledAt)))
+          .for("update");
+        if (admins.length <= 1) {
           throw errors.conflict("The last administrator cannot delete their account");
         }
       }
