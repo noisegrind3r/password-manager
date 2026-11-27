@@ -20,7 +20,7 @@
 | Вопрос | Решение |
 |---|---|
 | Язык интерфейса | Русский. Все строки в словаре `apps/web/src/i18n/ru.ts`, обращение через `t("key", params?)`. i18n-библиотеки нет, английский добавляется вторым словарём. |
-| UI | Tailwind CSS v4 + компоненты в стиле shadcn/ui на примитивах Radix, в пакете `packages/shared/ui`. Иконки `lucide-react`. CSS компилируется статически. |
+| UI | Tailwind CSS v4 и свои компоненты в пакете `packages/shared/ui`. Модальные окна сделаны на нативном `<dialog>`. Из Radix берутся только немодальные примитивы: DropdownMenu с `modal={false}`, Popover, Tooltip, Toast, Checkbox, Switch. Модальные части Radix вставляют `<style>`, а это запрещает CSP. Иконки `lucide-react`. CSS компилируется статически. |
 | Токен сессии | `localStorage` (`pm.session`). Устройство помнит вход до истечения сессии. Перезагрузка и новая вкладка ведут на экран разблокировки по мастер-паролю. |
 | Где живёт логика | Пакет `@pm/client` на чистом TypeScript. React подписывается через `useSyncExternalStore`. |
 | Роутинг | React Router (library mode). |
@@ -55,7 +55,7 @@ apps/server             (есть, без изменений)
   - разделитель по умолчанию `-`, опционально с заглавной буквы и одной цифрой.
 - **`parseTotpSecret(input)`:** принимает `otpauth://totp/...` или base32. Возвращает `{ secret, digits, period, algorithm }`, поддерживаются SHA1, SHA256 и SHA512 с 6 или 8 цифрами. На мусорный ввод бросает ошибку.
 - **`totpNow(params, nowMs)`:** возвращает `{ code, secondsRemaining }`. HMAC через WebCrypto, функция асинхронная.
-- **`passwordStrength(password, userInputs?)`:** `{ score: 0..4, feedback }` через `@zxcvbn-ts/core`. Словари `@zxcvbn-ts/language-common` и `-en` загружаются лениво при первом вызове.
+- **`passwordStrength(password, userInputs?)`:** возвращает `score: 0..4` через `@zxcvbn-ts/core`. Интерфейс подписывает уровни по-русски, а английские подсказки zxcvbn не показывает. Словари `@zxcvbn-ts/language-common` и `-en` загружаются лениво при первом вызове.
 - **`auditVault(items, nowMs)`:** возвращает `{ weak, reused, old }` (списки id).
   - `weak`: score < 3;
   - `reused`: один и тот же пароль больше чем в одной активной записи;
@@ -216,6 +216,9 @@ type VaultSnapshot =
   - инвайты: создание (роль, необязательный email, срок); ссылка `{origin}/register?invite={token}` показывается один раз с кнопкой копирования; список с удалением неиспользованных;
   - настройки: переключатель «Требовать 2FA».
 
+- **Обязательная 2FA.** Если администратор требует 2FA, а у пользователя её нет, `/sync` отвечает `two_factor_setup_required`, и хранилище не открывается. В этом случае вход, разблокировка и регистрация ведут на `/setup-2fa`. Эта страница работает в состоянии `locked`, то есть с токеном, но без ключей: подключает TOTP через API, показывает коды восстановления и затем разблокирует хранилище.
+- **Конфликт при редактировании.** Редактор передаёт в `VaultStore.updateItem` ревизию, с которой начал правку (`expectedRevision`). Поэтому синхронизация, пришедшая во время редактирования, ведёт к диалогу конфликта, а не к молчаливой перезаписи чужой правки.
+
 ### 6.3 Повторная проверка
 
 `ReauthDialog` — общий механизм для опасных операций:
@@ -229,7 +232,7 @@ type VaultSnapshot =
 
 - **Что можно хранить в `localStorage`:** только `pm.session`, `pm.theme`, `pm.lastEmail` и `pm.rememberEmail`. `sessionStorage` и IndexedDB не используются.
 - **Автоблокировка:** события `pointerdown`, `keydown` и `visibilitychange` вызывают `store.touch()`. `Ctrl+Shift+L` блокирует хранилище.
-- **CSP в dev** (заголовки Vite): `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://api.pwnedpasswords.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`.
+- **CSP на собранной версии** (заголовки `vite preview`, в этапе 5 — Caddy). Dev-сервер Vite вставляет CSS через `<style>`, поэтому CSP на нём не выставляется: `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://api.pwnedpasswords.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`.
 - **Внешние ресурсы:** нет ни шрифтов, ни CDN, ни аналитики, всё лежит в бандле.
 - **Ошибки:** фоновые ошибки показываются тостом. Когда сервер недоступен (`online: false`), показывается баннер, а кнопки изменения отключены.
 
