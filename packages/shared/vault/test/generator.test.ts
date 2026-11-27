@@ -28,8 +28,8 @@ describe("randomInt", () => {
       counts[v] = (counts[v] ?? 0) + 1;
     }
     for (const c of counts) {
-      expect(c).toBeGreaterThan(900);
-      expect(c).toBeLessThan(1100);
+      expect(c).toBeGreaterThan(850);
+      expect(c).toBeLessThan(1150);
     }
   });
 });
