@@ -22,7 +22,11 @@ export async function passwordStrength(
   password: string,
   userInputs: string[] = [],
 ): Promise<StrengthScore> {
-  factory ??= loadFactory();
+  // A failed load (e.g. a chunk that did not download) must not stick: forget it so the next call retries.
+  factory ??= loadFactory().catch((error: unknown) => {
+    factory = undefined;
+    throw error;
+  });
   const zxcvbn = await factory;
   return zxcvbn.check(password, userInputs).score as StrengthScore;
 }

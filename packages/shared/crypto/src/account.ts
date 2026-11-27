@@ -56,30 +56,41 @@ export function createAccount(
 ): { material: RegistrationMaterial; keys: AccountKeys } {
   const kdfSalt = toBase64(randomBytes(SALT_BYTES));
   const { encKey, authKey } = deriveLoginKeys(masterPassword, kdfSalt, kdfParams);
-  const userKey = generateKey();
-  const { publicKey, privateKey } = lib().crypto_box_keypair();
-  return {
-    material: {
-      kdfSalt,
-      kdfParams,
-      authKey,
-      protectedUserKey: encryptBlob(encKey, userKey, AAD.userKey),
-      publicKey: toBase64(publicKey),
-      encryptedPrivateKey: encryptBlob(userKey, privateKey, AAD.privateKey),
-    },
-    keys: { userKey, publicKey, privateKey },
-  };
+  try {
+    const userKey = generateKey();
+    const { publicKey, privateKey } = lib().crypto_box_keypair();
+    return {
+      material: {
+        kdfSalt,
+        kdfParams,
+        authKey,
+        protectedUserKey: encryptBlob(encKey, userKey, AAD.userKey),
+        publicKey: toBase64(publicKey),
+        encryptedPrivateKey: encryptBlob(userKey, privateKey, AAD.privateKey),
+      },
+      keys: { userKey, publicKey, privateKey },
+    };
+  } finally {
+    lib().memzero(encKey);
+  }
 }
 
 export function unlockAccount(encKey: Uint8Array, wrapped: WrappedAccountKeys): AccountKeys {
   const userKey = decryptBlob(encKey, wrapped.protectedUserKey, AAD.userKey);
-  const privateKey = decryptBlob(userKey, wrapped.encryptedPrivateKey, AAD.privateKey);
-  const publicKey = decodeBase64(wrapped.publicKey, "public key");
-  const derived = lib().crypto_scalarmult_base(privateKey);
-  if (publicKey.length !== derived.length || !lib().memcmp(publicKey, derived)) {
-    throw new CryptoError("public key does not match the private key");
+  let privateKey: Uint8Array | null = null;
+  try {
+    privateKey = decryptBlob(userKey, wrapped.encryptedPrivateKey, AAD.privateKey);
+    const publicKey = decodeBase64(wrapped.publicKey, "public key");
+    const derived = lib().crypto_scalarmult_base(privateKey);
+    if (publicKey.length !== derived.length || !lib().memcmp(publicKey, derived)) {
+      throw new CryptoError("public key does not match the private key");
+    }
+    return { userKey, publicKey, privateKey };
+  } catch (error) {
+    lib().memzero(userKey);
+    if (privateKey) lib().memzero(privateKey);
+    throw error;
   }
-  return { userKey, publicKey, privateKey };
 }
 
 export function rewrapUserKey(
@@ -89,10 +100,14 @@ export function rewrapUserKey(
 ): { kdfSalt: string; kdfParams: KdfParams; authKey: string; protectedUserKey: string } {
   const kdfSalt = toBase64(randomBytes(SALT_BYTES));
   const { encKey, authKey } = deriveLoginKeys(newMasterPassword, kdfSalt, kdfParams);
-  return {
-    kdfSalt,
-    kdfParams,
-    authKey,
-    protectedUserKey: encryptBlob(encKey, userKey, AAD.userKey),
-  };
+  try {
+    return {
+      kdfSalt,
+      kdfParams,
+      authKey,
+      protectedUserKey: encryptBlob(encKey, userKey, AAD.userKey),
+    };
+  } finally {
+    lib().memzero(encKey);
+  }
 }

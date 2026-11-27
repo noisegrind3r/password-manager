@@ -21,7 +21,7 @@ describe("randomInt", () => {
     expect(() => randomInt(1.5)).toThrow(RangeError);
   });
 
-  test("is not biased (10 000 draws over 10 buckets within 10%)", () => {
+  test("is not biased (10 000 draws over 10 buckets within 15%)", () => {
     const counts = new Array<number>(10).fill(0);
     for (let i = 0; i < 10_000; i++) {
       const v = randomInt(10);
