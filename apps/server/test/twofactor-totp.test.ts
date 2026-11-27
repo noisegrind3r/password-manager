@@ -1,5 +1,6 @@
+import { count, eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
-import { instanceSettings } from "../src/db/schema";
+import { instanceSettings, recoveryCodes, totpSecrets } from "../src/db/schema";
 import {
   currentTotp,
   enableTotp,
@@ -45,6 +46,32 @@ describe("TOTP management", () => {
       totp: true,
       recoveryCodesRemaining: 10,
     });
+  });
+
+  test("concurrent confirms with one code enable TOTP once and create exactly 10 codes", async () => {
+    const user = await registerAndLogin(t);
+    const { secret } = (await post("/2fa/totp/setup", user)).json();
+    const code = currentTotp(t, secret);
+    const results = await Promise.all([
+      post("/2fa/totp/confirm", user, { code }),
+      post("/2fa/totp/confirm", user, { code }),
+    ]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    const [row] = await t.db
+      .select({ total: count() })
+      .from(recoveryCodes)
+      .where(eq(recoveryCodes.userId, user.userId));
+    expect(row?.total).toBe(10);
+  });
+
+  test("the stored TOTP secret is encrypted", async () => {
+    const user = await registerAndLogin(t);
+    const { secret } = (await post("/2fa/totp/setup", user)).json();
+    const stored = await t.db.query.totpSecrets.findFirst({
+      where: eq(totpSecrets.userId, user.userId),
+    });
+    expect(stored?.encryptedSecret).toBeTruthy();
+    expect(stored?.encryptedSecret).not.toBe(secret);
   });
 
   test("TOTP setup cannot be restarted once enabled", async () => {

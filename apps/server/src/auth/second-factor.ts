@@ -130,8 +130,10 @@ export async function ensureRecoveryCodes(db: Db, userId: string): Promise<strin
 }
 
 export async function replaceRecoveryCodes(db: Db, userId: string): Promise<string[]> {
-  await db.delete(recoveryCodes).where(eq(recoveryCodes.userId, userId));
-  return insertRecoveryCodes(db, userId);
+  return db.transaction(async (tx) => {
+    await tx.delete(recoveryCodes).where(eq(recoveryCodes.userId, userId));
+    return insertRecoveryCodes(tx, userId);
+  });
 }
 
 /** Refuses to remove the last factor while the administrator requires 2FA. */

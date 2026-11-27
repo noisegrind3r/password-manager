@@ -35,13 +35,16 @@ export function twoFactorRoutes(app: FastifyInstance, ctx: Ctx): void {
     const user = await requireUser(ctx.db, auth.userId);
     const secret = generateTotpSecret();
     const encryptedSecret = sealSecret(ctx.config.totpKey, secret);
-    await ctx.db
+    const written = await ctx.db
       .insert(totpSecrets)
       .values({ userId: user.id, encryptedSecret, createdAt: now })
       .onConflictDoUpdate({
         target: totpSecrets.userId,
         set: { encryptedSecret, lastUsedStep: null, createdAt: now },
-      });
+        setWhere: isNull(totpSecrets.enabledAt),
+      })
+      .returning({ userId: totpSecrets.userId });
+    if (written.length === 0) throw errors.conflict("TOTP is already enabled");
     return { secret, otpauthUri: otpauthUri(secret, user.email, ctx.config.webauthn.rpName) };
   });
 
@@ -56,11 +59,23 @@ export function twoFactorRoutes(app: FastifyInstance, ctx: Ctx): void {
     const secret = openSecret(ctx.config.totpKey, pending.encryptedSecret);
     const step = verifyTotp(secret, code, now.getTime(), null);
     if (step === null) throw errors.invalidTwoFactor();
-    await ctx.db
-      .update(totpSecrets)
-      .set({ enabledAt: now, lastUsedStep: step })
-      .where(eq(totpSecrets.userId, auth.userId));
-    const recoveryCodes = await ensureRecoveryCodes(ctx.db, auth.userId);
+    const recoveryCodes = await ctx.db.transaction(async (tx) => {
+      const enabled = await tx
+        .update(totpSecrets)
+        .set({ enabledAt: now, lastUsedStep: step })
+        .where(
+          and(
+            eq(totpSecrets.userId, auth.userId),
+            isNull(totpSecrets.enabledAt),
+            eq(totpSecrets.encryptedSecret, pending.encryptedSecret),
+          ),
+        )
+        .returning({ userId: totpSecrets.userId });
+      if (enabled.length === 0) {
+        throw errors.conflict("TOTP setup changed or was already confirmed");
+      }
+      return ensureRecoveryCodes(tx, auth.userId);
+    });
     await logEvent(ctx.db, now, auth.userId, "2fa_enabled", requestMeta(req));
     return { recoveryCodes };
   });
