@@ -76,6 +76,10 @@ export class VaultStore {
   private lockTimer: unknown = null;
   private syncTimer: unknown = null;
   private syncing: Promise<void> | null = null;
+  private syncingSession: Session | null = null;
+  private generation = 0;
+  private openingGeneration: number | null = null;
+  private lockDeadline = 0;
 
   constructor(options: VaultStoreOptions) {
     this.api = options.api;
@@ -98,10 +102,11 @@ export class VaultStore {
   // --- signing in and unlocking -------------------------------------------------------------
 
   async signIn(email: string, password: string, device: Device): Promise<SignInResult> {
+    this.generation += 1;
     this.discardPending();
     const result = await this.auth.login(email, password, device);
     if (result.status === "ok") {
-      await this.open(() => result.encKey);
+      await this.open(result.encKey);
       return { status: "ok" };
     }
     this.pendingEncKey = result.encKey;
@@ -117,9 +122,22 @@ export class VaultStore {
   async completeTwoFactor(challengeToken: string, submission: TwoFactorSubmission): Promise<void> {
     const encKey = this.pendingEncKey;
     if (!encKey) throw new Error("no sign-in is in progress");
-    await this.auth.completeTwoFactor(challengeToken, submission);
+    // Detached while the request is in flight, so cancelSignIn() cannot zero it underneath us.
     this.pendingEncKey = null;
-    await this.open(() => encKey);
+    const generation = this.generation;
+    try {
+      await this.auth.completeTwoFactor(challengeToken, submission);
+    } catch (error) {
+      if (this.generation === generation && this.pendingEncKey === null)
+        this.pendingEncKey = encKey;
+      else wipe(encKey);
+      throw error;
+    }
+    if (this.generation !== generation) {
+      wipe(encKey);
+      throw new VaultLockedError();
+    }
+    await this.open(encKey);
   }
 
   cancelSignIn(): void {
@@ -128,12 +146,16 @@ export class VaultStore {
 
   async unlock(password: string): Promise<void> {
     if (this.snapshot.state !== "locked") throw new Error("the vault is not locked");
+    if (this.openingGeneration !== null && this.openingGeneration === this.generation) {
+      throw new Error("unlock already in progress");
+    }
     await this.open(
       (account) => deriveLoginKeys(password, account.kdfSalt, account.kdfParams).encKey,
     );
   }
 
   lock(reason: LockReason = "manual"): void {
+    this.generation += 1;
     this.discardPending();
     if (!this.session) return;
     this.closeSession();
@@ -141,6 +163,7 @@ export class VaultStore {
   }
 
   async signOut(): Promise<void> {
+    this.generation += 1;
     this.discardPending();
     this.closeSession();
     await this.auth.logout();
@@ -153,19 +176,33 @@ export class VaultStore {
   sync(): Promise<void> {
     const session = this.session;
     if (!session) return Promise.resolve();
-    if (this.syncing) return this.syncing;
-    this.syncing = this.runSync(session).finally(() => {
-      this.syncing = null;
+    if (this.syncing && this.syncingSession === session) return this.syncing;
+    const run: Promise<void> = this.runSync(session).finally(() => {
+      if (this.syncing === run) {
+        this.syncing = null;
+        this.syncingSession = null;
+      }
     });
-    return this.syncing;
+    this.syncing = run;
+    this.syncingSession = session;
+    return run;
   }
 
   touch(): void {
-    if (this.session) this.armLockTimer();
+    if (!this.session) return;
+    if (this.deadlinePassed()) this.lock("timeout");
+    else this.armLockTimer();
   }
 
   onFocus(): void {
-    if (this.session) void this.sync().catch(() => {});
+    if (!this.session) return;
+    if (this.deadlinePassed()) this.lock("timeout");
+    else void this.sync().catch(() => {});
+  }
+
+  /** A timer callback delayed by sleep must not extend the deadline. */
+  private deadlinePassed(): boolean {
+    return this.clock.now() >= this.lockDeadline;
   }
 
   // --- changes ------------------------------------------------------------------------------
@@ -196,11 +233,10 @@ export class VaultStore {
   }
 
   protected applyItem(session: Session, record: ItemRecord): VaultItem {
+    if (this.session !== session) throw new VaultLockedError();
     const item = decryptItem(session.keys, session.userId, record);
-    if (this.session === session) {
-      session.items.set(item.id, item);
-      this.publish();
-    }
+    session.items.set(item.id, item);
+    this.publish();
     return item;
   }
 
@@ -225,10 +261,9 @@ export class VaultStore {
     this.lockTimer = null;
     const session = this.session;
     if (!session) return;
-    this.lockTimer = this.clock.setTimeout(
-      () => this.lock("timeout"),
-      session.settings.lockTimeoutMinutes * 60_000,
-    );
+    const ms = session.settings.lockTimeoutMinutes * 60_000;
+    this.lockDeadline = this.clock.now() + ms;
+    this.lockTimer = this.clock.setTimeout(() => this.lock("timeout"), ms);
   }
 
   protected handleAuthFailure(error: unknown): void {
@@ -239,48 +274,68 @@ export class VaultStore {
     }
   }
 
-  private async open(deriveEncKey: (account: SyncAccount) => Uint8Array): Promise<void> {
-    let account: Awaited<ReturnType<ApiClient["account"]>>;
-    let sync: SyncResponse;
-    try {
-      [account, sync] = await Promise.all([this.api.account(), this.api.sync()]);
-    } catch (error) {
-      this.handleAuthFailure(error);
+  /** Takes ownership of `source` (a ready encKey or a deriver) and wipes every key it holds. */
+  private async open(source: Uint8Array | ((account: SyncAccount) => Uint8Array)): Promise<void> {
+    const generation = this.generation;
+    this.openingGeneration = generation;
+    let encKey: Uint8Array | null = typeof source === "function" ? null : source;
+    let keys: AccountKeys | null = null;
+    let adopted = false;
+    const restoreLocked = () => {
       if (this.snapshot.state === "signed-out" && this.tokens.get()) {
         this.setSnapshot({ state: "locked" });
       }
-      throw error;
-    }
-    const encKey = deriveEncKey(sync.account);
-    let keys: AccountKeys;
-    try {
-      keys = unlockAccount(encKey, sync.account);
-    } catch (error) {
-      if (this.snapshot.state === "signed-out" && this.tokens.get()) {
-        this.setSnapshot({ state: "locked" });
-      }
-      if (error instanceof CryptoError) throw new WrongPasswordError();
-      throw error;
-    } finally {
-      wipe(encKey);
-    }
-    this.session = {
-      userId: account.userId,
-      email: account.email,
-      role: account.role,
-      settings: sync.account.settings,
-      keys,
-      protectedUserKey: sync.account.protectedUserKey,
-      revision: sync.revision,
-      items: new Map(sync.items.map((r) => [r.id, decryptItem(keys, account.userId, r)])),
-      folders: new Map(sync.folders.map((r) => [r.id, decryptFolder(keys, account.userId, r)])),
-      online: true,
     };
-    this.armLockTimer();
-    this.syncTimer = this.clock.setInterval(() => {
-      void this.sync().catch(() => {});
-    }, this.syncIntervalMs);
-    this.publish();
+    try {
+      let account: Awaited<ReturnType<ApiClient["account"]>>;
+      let sync: SyncResponse;
+      try {
+        [account, sync] = await Promise.all([this.api.account(), this.api.sync()]);
+      } catch (error) {
+        if (this.generation !== generation) throw new VaultLockedError();
+        this.handleAuthFailure(error);
+        restoreLocked();
+        throw error;
+      }
+      if (this.generation !== generation) throw new VaultLockedError();
+      if (typeof source === "function") encKey = source(sync.account);
+      if (!encKey) throw new Error("no key");
+      try {
+        keys = unlockAccount(encKey, sync.account);
+      } catch (error) {
+        restoreLocked();
+        if (error instanceof CryptoError) throw new WrongPasswordError();
+        throw error;
+      }
+      if (this.generation !== generation) throw new VaultLockedError();
+      const opened = keys;
+      this.closeSession();
+      this.session = {
+        userId: account.userId,
+        email: account.email,
+        role: account.role,
+        settings: sync.account.settings,
+        keys: opened,
+        protectedUserKey: sync.account.protectedUserKey,
+        revision: sync.revision,
+        items: new Map(sync.items.map((r) => [r.id, decryptItem(opened, account.userId, r)])),
+        folders: new Map(sync.folders.map((r) => [r.id, decryptFolder(opened, account.userId, r)])),
+        online: true,
+      };
+      adopted = true;
+      this.armLockTimer();
+      this.syncTimer = this.clock.setInterval(() => {
+        void this.sync().catch(() => {});
+      }, this.syncIntervalMs);
+      this.publish();
+    } finally {
+      if (encKey) wipe(encKey);
+      if (keys && !adopted) {
+        wipe(keys.userKey);
+        wipe(keys.privateKey);
+      }
+      if (this.openingGeneration === generation) this.openingGeneration = null;
+    }
   }
 
   private async runSync(session: Session): Promise<void> {
@@ -303,15 +358,28 @@ export class VaultStore {
       this.lock("password-changed");
       return;
     }
-    if (response.full) {
-      session.items = new Map();
-      session.folders = new Map();
-    }
+    const items = response.full ? new Map<string, VaultItem>() : session.items;
+    const folders = response.full ? new Map<string, VaultFolder>() : session.folders;
     for (const r of response.items) {
-      session.items.set(r.id, decryptItem(session.keys, session.userId, r));
+      const cached = session.items.get(r.id);
+      if (cached && cached.revision >= r.revision) continue;
+      items.set(r.id, decryptItem(session.keys, session.userId, r));
     }
     for (const r of response.folders) {
-      session.folders.set(r.id, decryptFolder(session.keys, session.userId, r));
+      const cached = session.folders.get(r.id);
+      if (cached && cached.revision >= r.revision) continue;
+      folders.set(r.id, decryptFolder(session.keys, session.userId, r));
+    }
+    if (response.full) {
+      // Local writes newer than the snapshot must survive it.
+      for (const [id, cached] of session.items) {
+        if (cached.revision > response.revision && !items.has(id)) items.set(id, cached);
+      }
+      for (const [id, cached] of session.folders) {
+        if (cached.revision > response.revision && !folders.has(id)) folders.set(id, cached);
+      }
+      session.items = items;
+      session.folders = folders;
     }
     const timeoutChanged =
       response.account.settings.lockTimeoutMinutes !== session.settings.lockTimeoutMinutes;
@@ -328,6 +396,7 @@ export class VaultStore {
     wipe(session.keys.userKey);
     wipe(session.keys.privateKey);
     this.session = null;
+    this.generation += 1;
     if (this.lockTimer !== null) this.clock.clearTimeout(this.lockTimer);
     if (this.syncTimer !== null) this.clock.clearInterval(this.syncTimer);
     this.lockTimer = null;

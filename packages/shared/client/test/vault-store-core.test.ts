@@ -187,6 +187,75 @@ describe("auto-lock", () => {
   });
 });
 
+describe("concurrency", () => {
+  test("concurrent unlocks yield one session and no sync after lock", async () => {
+    let requests = 0;
+    const counting: typeof fetch = (input, init) => {
+      requests += 1;
+      return fetch(input, init);
+    };
+    const a = await signedInClient(env, { fetch: counting });
+    a.store.lock();
+    const results = await Promise.allSettled([
+      a.store.unlock(a.password),
+      a.store.unlock(a.password),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(a.store.getSnapshot().state).toBe("unlocked");
+    a.store.lock();
+    const before = requests;
+    a.clock.advance(5 * 60_000);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(requests).toBe(before);
+  });
+
+  test("signOut during an unlock ends signed-out and stays inert", async () => {
+    const a = await signedInClient(env);
+    a.store.lock();
+    const unlocking = a.store.unlock(a.password);
+    const signingOut = a.store.signOut();
+    await Promise.allSettled([unlocking, signingOut]);
+    expect(a.store.getSnapshot()).toEqual({ state: "signed-out" });
+    a.store.lock();
+    a.store.touch();
+    expect(a.store.getSnapshot()).toEqual({ state: "signed-out" });
+  });
+
+  test("a sync response that predates a local write does not drop it", async () => {
+    let held: Promise<void> | null = null;
+    const gated: typeof fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      const gate = String(input).includes("/sync") ? held : null;
+      if (gate) await gate;
+      return response;
+    };
+    const a = await signedInClient(env, { fetch: gated });
+    let release: () => void = () => {};
+    held = new Promise<void>((r) => {
+      release = r;
+    });
+    const syncing = a.store.sync();
+    await new Promise((r) => setTimeout(r, 100));
+    const gateOpen = held;
+    held = null;
+    await a.store.createItem(loginPayload("Mine"));
+    release();
+    await gateOpen;
+    await syncing;
+    const names = unlocked(a.store.getSnapshot()).items.map((i) =>
+      i.status === "ok" ? i.payload.name : "",
+    );
+    expect(names).toEqual(["Mine"]);
+  });
+
+  test("touch() locks when the deadline passed without the timer firing", async () => {
+    const a = await signedInClient(env);
+    a.clock.jump(16 * 60_000);
+    a.store.touch();
+    expect(a.store.getSnapshot()).toEqual({ state: "locked", reason: "timeout" });
+  });
+});
+
 /** Polls until the condition holds (async sync started by a timer). */
 async function waitFor(condition: () => boolean, timeoutMs = 5000): Promise<void> {
   const start = Date.now();

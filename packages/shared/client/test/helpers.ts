@@ -74,6 +74,11 @@ export class ManualClock implements Clock {
     this.timers.delete(handle as number);
   };
 
+  /** Moves time forward without firing timers (a suspended machine). */
+  jump(ms: number): void {
+    this.current += ms;
+  }
+
   advance(ms: number): void {
     const target = this.current + ms;
     for (;;) {
