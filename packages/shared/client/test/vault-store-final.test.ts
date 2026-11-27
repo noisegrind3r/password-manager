@@ -97,25 +97,29 @@ describe("F1/F5: tokens are adopted only by a current sign-in", () => {
 });
 
 describe("F2: a session replaced from outside", () => {
-  test("another tab signing in with a different token: no request is sent, the store signs out", async () => {
+  test("another tab signing in with a different token: no request is sent, the store locks", async () => {
     const { sent, fetchFn } = recording();
     const a = await signedInClient(env, { fetch: fetchFn });
-    a.tokens.set("token-of-another-tab");
+    const other = await signedInClient(env, { email: a.email, register: false });
+    a.tokens.set(other.tokens.get());
     sent.length = 0;
     await expect(a.store.createItem(loginPayload("x"))).rejects.toBeInstanceOf(VaultLockedError);
     expect(sent).toEqual([]);
-    expect(a.store.getSnapshot()).toEqual({ state: "signed-out" });
-    expect(a.tokens.get()).toBe("token-of-another-tab");
+    expect(a.store.getSnapshot()).toEqual({ state: "locked", reason: "manual" });
+    expect(a.tokens.get()).toBe(other.tokens.get());
+    // the same user unlocks over the other tab's session
+    await a.store.unlock(a.password);
+    expect(a.store.getSnapshot().state).toBe("unlocked");
   });
 
-  test("another tab signing out: sync sends nothing and the store locks", async () => {
+  test("another tab signing out: sync sends nothing and the store signs out", async () => {
     const { sent, fetchFn } = recording();
     const a = await signedInClient(env, { fetch: fetchFn });
     a.tokens.set(null);
     sent.length = 0;
     await a.store.sync();
     expect(sent).toEqual([]);
-    expect(a.store.getSnapshot()).toEqual({ state: "locked", reason: "manual" });
+    expect(a.store.getSnapshot()).toEqual({ state: "signed-out" });
   });
 
   test("a stale session_expired from an old token does not tear down a fresh session", async () => {

@@ -440,14 +440,15 @@ export class VaultStore {
 
   /**
    * Another tab signed in or out: the stored token is no longer this session's. With no token the
-   * store locks; with a different one it signs out. Returns true when that happened.
+   * store signs out (locked needs a token); with a different one it locks, so the user can unlock
+   * over that token (another user's token simply fails the unlock). Returns true when that happened.
    */
   #replacedFromOutside(session: Session): boolean {
     if (this.#session !== session) return false;
     const current = this.#tokens.get();
     if (current === session.token) return false;
-    if (current === null) this.lock("manual");
-    else this.#handleSignedOut();
+    if (current === null) this.#handleSignedOut();
+    else this.lock("manual");
     return true;
   }
 
