@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import type { Role } from "@pm/api";
+import type { LoginResponse, Role } from "@pm/api";
 import { sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, inject } from "vitest";
@@ -115,4 +115,33 @@ export async function registerUser(
   });
   if (res.statusCode !== 201) throw new Error(`register failed: ${res.body}`);
   return { userId: res.json().userId, email, authKey: registration.authKey, registration };
+}
+
+export type TestUser = RegisteredUser & {
+  token: string;
+  headers: { authorization: string };
+};
+
+export async function login(env: TestEnv, email: string, authKey: string): Promise<LoginResponse> {
+  const res = await env.app.inject({
+    method: "POST",
+    url: "/api/v1/auth/login",
+    payload: { email, authKey, deviceName: "Test device", deviceType: "web" },
+  });
+  if (res.statusCode !== 200) throw new Error(`login failed: ${res.statusCode} ${res.body}`);
+  return res.json();
+}
+
+export async function registerAndLogin(
+  env: TestEnv,
+  opts: { email?: string; role?: Role } = {},
+): Promise<TestUser> {
+  const user = await registerUser(env, opts.email, { role: opts.role });
+  const result = await login(env, user.email, user.authKey);
+  if (result.status !== "ok") throw new Error("expected a login without second factor");
+  return {
+    ...user,
+    token: result.sessionToken,
+    headers: { authorization: `Bearer ${result.sessionToken}` },
+  };
 }

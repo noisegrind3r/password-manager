@@ -6,6 +6,7 @@ import type { Db } from "./db/client";
 import { installErrorHandler } from "./http/errors";
 import { routes } from "./routes";
 import { initServerCrypto } from "./security/crypto";
+import { FailureLimiter } from "./security/failure-limiter";
 
 export type AppDeps = { db: Db; config: Config; now?: () => Date; logger?: boolean };
 
@@ -24,8 +25,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     bodyLimit: 1024 * 1024,
     trustProxy: deps.config.trustProxy,
   });
-  const ctx: Ctx = { db: deps.db, config: deps.config, now: deps.now ?? (() => new Date()) };
+  const ctx: Ctx = {
+    db: deps.db,
+    config: deps.config,
+    now: deps.now ?? (() => new Date()),
+    limiter: new FailureLimiter(),
+  };
   installErrorHandler(app);
+  app.decorateRequest("auth", null);
   await app.register(rateLimit, { global: false });
   await app.register((api) => routes(api, ctx), { prefix: "/api/v1" });
   return app;
