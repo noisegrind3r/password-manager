@@ -4,6 +4,8 @@ import { privateAuthRoutes, publicAuthRoutes } from "./auth/routes";
 import { authenticate } from "./auth/sessions";
 import type { Ctx } from "./context";
 import { twoFactorRoutes } from "./twofactor/routes";
+import { requireVaultAccess } from "./vault/access";
+import { vaultRoutes } from "./vault/routes";
 
 export async function routes(api: FastifyInstance, ctx: Ctx): Promise<void> {
   api.get("/health", async () => ({ status: "ok" }));
@@ -13,5 +15,9 @@ export async function routes(api: FastifyInstance, ctx: Ctx): Promise<void> {
     privateAuthRoutes(authed, ctx);
     accountRoutes(authed, ctx);
     twoFactorRoutes(authed, ctx);
+    await authed.register(async (vault) => {
+      vault.addHook("onRequest", requireVaultAccess(ctx));
+      vaultRoutes(vault, ctx);
+    });
   });
 }
