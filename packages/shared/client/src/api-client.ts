@@ -55,17 +55,19 @@ export function createApiClient(options: ApiClientOptions) {
     if (token && init.auth !== false) headers.authorization = `Bearer ${token}`;
 
     let response: Response;
+    let text: string;
     try {
       response = await doFetch(`${options.baseUrl}${path}`, {
         method,
         headers,
         body: init.body === undefined ? undefined : JSON.stringify(init.body),
       });
+      // the body read can fail too (connection dropped mid-body), so it stays inside the try
+      text = await response.text();
     } catch (cause) {
       throw new NetworkError(cause);
     }
 
-    const text = await response.text();
     let data: unknown;
     try {
       data = text ? JSON.parse(text) : undefined;
@@ -88,7 +90,10 @@ export function createApiClient(options: ApiClientOptions) {
         typeof problem.code === "string" ? problem.code : "internal_error"
       ) as ErrorCode;
       const title = typeof problem.title === "string" ? problem.title : response.statusText;
-      if (code === "session_expired") options.tokenStore.set(null);
+      // several tabs share one stored token: only drop it if it is still the one this request used
+      if (code === "session_expired" && token && options.tokenStore.get() === token) {
+        options.tokenStore.set(null);
+      }
       throw new ApiError(response.status, code, title, extra);
     }
     return data as T;

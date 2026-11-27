@@ -9,6 +9,7 @@ import {
   toBase64,
   utf8Decode,
   utf8Encode,
+  wipe,
 } from "../src/index";
 
 beforeAll(initCrypto);
@@ -56,5 +57,11 @@ describe("encryptBlob / decryptBlob", () => {
     wrongVersion[0] = 2;
     expect(() => decryptBlob(key, toBase64(wrongVersion), "a")).toThrow(CryptoError);
     expect(() => decryptBlob(key, "%%%not-base64%%%", "a")).toThrow(CryptoError);
+  });
+
+  test("wipe zeroes a key in place", () => {
+    const key = generateKey();
+    wipe(key);
+    expect(Array.from(key).every((b) => b === 0)).toBe(true);
   });
 });

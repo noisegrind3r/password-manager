@@ -59,6 +59,22 @@ describe("ApiClient", () => {
     expect(tokens.get()).toBeNull();
   });
 
+  test("keeps a fresher token when an older request reports session_expired", async () => {
+    const tokens = memoryTokenStore("old");
+    const api = createApiClient({
+      baseUrl: env.server.baseUrl,
+      tokenStore: tokens,
+      // another tab logs in while this request is in flight
+      fetch: async (input, init) => {
+        const response = await fetch(input, init);
+        tokens.set("fresh");
+        return response;
+      },
+    });
+    await expect(api.account()).rejects.toMatchObject({ code: "session_expired" });
+    expect(tokens.get()).toBe("fresh");
+  });
+
   test("exposes Retry-After on rate limiting", async () => {
     const { api } = client();
     let limited: unknown;
