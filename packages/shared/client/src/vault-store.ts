@@ -103,8 +103,14 @@ export class VaultStore {
 
   async signIn(email: string, password: string, device: Device): Promise<SignInResult> {
     this.generation += 1;
+    const generation = this.generation;
     this.discardPending();
     const result = await this.auth.login(email, password, device);
+    if (this.generation !== generation) {
+      wipe(result.encKey);
+      if (result.status === "ok") await this.auth.logout().catch(() => {});
+      throw new VaultLockedError();
+    }
     if (result.status === "ok") {
       await this.open(result.encKey);
       return { status: "ok" };
@@ -362,12 +368,18 @@ export class VaultStore {
     const folders = response.full ? new Map<string, VaultFolder>() : session.folders;
     for (const r of response.items) {
       const cached = session.items.get(r.id);
-      if (cached && cached.revision >= r.revision) continue;
+      if (cached && cached.revision >= r.revision) {
+        if (response.full) items.set(r.id, cached);
+        continue;
+      }
       items.set(r.id, decryptItem(session.keys, session.userId, r));
     }
     for (const r of response.folders) {
       const cached = session.folders.get(r.id);
-      if (cached && cached.revision >= r.revision) continue;
+      if (cached && cached.revision >= r.revision) {
+        if (response.full) folders.set(r.id, cached);
+        continue;
+      }
       folders.set(r.id, decryptFolder(session.keys, session.userId, r));
     }
     if (response.full) {

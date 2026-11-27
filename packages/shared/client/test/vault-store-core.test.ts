@@ -221,7 +221,23 @@ describe("concurrency", () => {
     expect(a.store.getSnapshot()).toEqual({ state: "signed-out" });
   });
 
-  test("a sync response that predates a local write does not drop it", async () => {
+  test("a full sync keeps unchanged items and drops purged ones", async () => {
+    const a = await signedInClient(env);
+    const b = await signedInClient(env, { email: a.email, register: false });
+    const keep1 = await a.store.createItem(loginPayload("Keep 1"));
+    const keep2 = await a.store.createItem(loginPayload("Keep 2"));
+    const gone = await a.store.createItem(loginPayload("Gone"));
+    await b.store.sync();
+    await b.api.trashItem(gone.id);
+    await b.api.purgeItem(gone.id);
+    await a.store.sync();
+    const ids = unlocked(a.store.getSnapshot())
+      .items.map((i) => i.id)
+      .sort();
+    expect(ids).toEqual([keep1.id, keep2.id].sort());
+  });
+
+  test("a full sync response that predates a local write does not drop it", async () => {
     let held: Promise<void> | null = null;
     const gated: typeof fetch = async (input, init) => {
       const response = await fetch(input, init);
@@ -230,22 +246,54 @@ describe("concurrency", () => {
       return response;
     };
     const a = await signedInClient(env, { fetch: gated });
+    const b = await signedInClient(env, { email: a.email, register: false });
+    const old = await a.store.createItem(loginPayload("Old"));
+    const doomed = await b.store.createItem(loginPayload("Doomed"));
+    await b.api.trashItem(doomed.id);
+    await b.api.purgeItem(doomed.id);
+    let release: () => void = () => {};
+    const gateOpen = new Promise<void>((r) => {
+      release = r;
+    });
+    held = gateOpen;
+    const syncing = a.store.sync();
+    await new Promise((r) => setTimeout(r, 100));
+    held = null;
+    const mine = await a.store.createItem(loginPayload("Mine"));
+    release();
+    await syncing;
+    const ids = unlocked(a.store.getSnapshot())
+      .items.map((i) => i.id)
+      .sort();
+    expect(ids).toEqual([old.id, mine.id].sort());
+  });
+
+  test("signOut during a delayed login cancels it", async () => {
+    let held: Promise<void> | null = null;
+    const gated: typeof fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      const gate = String(input).includes("/auth/login") ? held : null;
+      if (gate) await gate;
+      return response;
+    };
+    const a = await signedInClient(env);
+    await a.store.signOut();
+    const client = makeClient(env, { fetch: gated });
     let release: () => void = () => {};
     held = new Promise<void>((r) => {
       release = r;
     });
-    const syncing = a.store.sync();
-    await new Promise((r) => setTimeout(r, 100));
-    const gateOpen = held;
-    held = null;
-    await a.store.createItem(loginPayload("Mine"));
-    release();
-    await gateOpen;
-    await syncing;
-    const names = unlocked(a.store.getSnapshot()).items.map((i) =>
-      i.status === "ok" ? i.payload.name : "",
+    const signingIn = client.store.signIn(a.email, a.password, DEVICE);
+    const settled = signingIn.then(
+      () => "resolved",
+      (e: unknown) => (e instanceof VaultLockedError ? "locked" : "other"),
     );
-    expect(names).toEqual(["Mine"]);
+    await new Promise((r) => setTimeout(r, 100));
+    await client.store.signOut();
+    release();
+    expect(await settled).toBe("locked");
+    expect(client.store.getSnapshot()).toEqual({ state: "signed-out" });
+    expect(client.tokens.get()).toBeNull();
   });
 
   test("touch() locks when the deadline passed without the timer firing", async () => {
