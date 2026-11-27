@@ -35,6 +35,11 @@ export class SoftAuthenticator {
     this.cosePublicKey = isoCBOR.encode(coseKey as CborInput);
   }
 
+  /** Test hook: forces the signature counter, e.g. to simulate a cloned authenticator. */
+  setCounter(value: number): void {
+    this.counter = value;
+  }
+
   get credentialIdBase64Url(): string {
     return b64url(this.credentialId);
   }

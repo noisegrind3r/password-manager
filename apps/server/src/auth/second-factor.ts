@@ -134,11 +134,15 @@ export async function verifySecondFactor(
         row,
       );
       if (newCounter === null) return false;
-      await ctx.db
+      // Conditional update: a concurrent assertion that read the same counter loses the race.
+      const updated = await ctx.db
         .update(webauthnCredentials)
         .set({ signCount: newCounter, lastUsedAt: now })
-        .where(eq(webauthnCredentials.id, row.id));
-      return true;
+        .where(
+          and(eq(webauthnCredentials.id, row.id), eq(webauthnCredentials.signCount, row.signCount)),
+        )
+        .returning({ id: webauthnCredentials.id });
+      return updated.length > 0;
     }
   }
 }

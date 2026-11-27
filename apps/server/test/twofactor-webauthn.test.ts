@@ -76,6 +76,31 @@ describe("WebAuthn", () => {
     expect(res.statusCode).toBe(401);
   });
 
+  test("rejects a stale signature counter (cloned authenticator)", async () => {
+    const user = await registerAndLogin(t);
+    const { authenticator } = await registerAuthenticator(t, user);
+    const first = await startTwoFactorLogin(t, user);
+    const ok = await post("/auth/2fa", null, {
+      method: "webauthn",
+      challengeToken: first.challengeToken,
+      assertion: authenticator.authenticate(first.webauthnOptions as { challenge: string }),
+    });
+    expect(ok.statusCode).toBe(200);
+    authenticator.setCounter(0); // next assertion carries counter 1 again
+    const second = await startTwoFactorLogin(t, user);
+    const res = await post("/auth/2fa", null, {
+      method: "webauthn",
+      challengeToken: second.challengeToken,
+      assertion: authenticator.authenticate(second.webauthnOptions as { challenge: string }),
+    });
+    expect(res.statusCode).toBe(401);
+    const [stored] = await t.db
+      .select()
+      .from(webauthnCredentials)
+      .where(eq(webauthnCredentials.userId, user.userId));
+    expect(stored?.signCount).toBe(1);
+  });
+
   test("rejects a credential that belongs to another user", async () => {
     const alice = await registerAndLogin(t);
     const bob = await registerAndLogin(t);
