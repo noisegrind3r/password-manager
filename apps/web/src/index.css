@@ -1,0 +1,9 @@
+@import "tailwindcss";
+@import "@pm/ui/theme.css";
+@source "../../../packages/shared/ui/src";
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}
