@@ -154,6 +154,7 @@ export class VaultStore {
       throw new VaultLockedError();
     }
     if (result.status === "ok") {
+      this.#closeSession();
       this.#tokens.set(result.sessionToken);
       await this.#open(result.encKey, result.sessionToken);
       return { status: "ok" };
@@ -197,6 +198,7 @@ export class VaultStore {
     } finally {
       if (this.#completingGeneration === generation) this.#completingGeneration = null;
     }
+    this.#closeSession();
     this.#tokens.set(token);
     await this.#open(encKey, token);
   }
@@ -277,12 +279,17 @@ export class VaultStore {
     return this.#applyItem(session, record);
   }
 
-  async updateItem(id: string, payload: ItemPayload, folderId: string | null): Promise<VaultItem> {
+  async updateItem(
+    id: string,
+    payload: ItemPayload,
+    folderId: string | null,
+    expectedRevision?: number,
+  ): Promise<VaultItem> {
     const session = this.#requireSession();
     const current = session.items.get(id);
     if (!current) throw new Error(`unknown item ${id}`);
     const next = withPasswordHistory(current, payload, new Date(this.#clock.now()).toISOString());
-    return this.#putItem(session, id, current.revision, next, folderId);
+    return this.#putItem(session, id, expectedRevision ?? current.revision, next, folderId);
   }
 
   async trashItem(id: string): Promise<VaultItem> {
@@ -455,11 +462,10 @@ export class VaultStore {
   /** Only a session_expired for this session's own token ends it; a stale one is ignored. */
   #handleFailure(session: Session, error: unknown): void {
     if (this.#session !== session) return;
+    if (this.#replacedFromOutside(session)) return;
     if (isApiError(error, "session_expired") && requestTokens.get(error) === session.token) {
       this.#handleSignedOut();
-      return;
     }
-    this.#replacedFromOutside(session);
   }
 
   #applyItem(session: Session, record: ItemRecord): VaultItem {

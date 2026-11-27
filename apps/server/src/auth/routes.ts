@@ -21,7 +21,6 @@ import type { Ctx } from "../context";
 import { invites, securityEvents, sessions, type User, users } from "../db/schema";
 import { logEvent, type RequestMeta, requestMeta } from "../events";
 import { errors } from "../http/errors";
-import { AUTH_RATE_LIMIT } from "../http/rate-limit";
 import { parse } from "../http/validate";
 import {
   burnVerification,
@@ -40,7 +39,6 @@ import {
 import { startSecondFactor, verifySecondFactor } from "./second-factor";
 import { createSession, getAuth, markReauthenticated } from "./sessions";
 
-const limited = { config: { rateLimit: AUTH_RATE_LIMIT } };
 type Device = { name: string; type: DeviceType };
 
 export function accountKeys(user: User): AccountKeys {
@@ -140,6 +138,7 @@ function challengeResponse(
 }
 
 export function publicAuthRoutes(app: FastifyInstance, ctx: Ctx): void {
+  const limited = { config: { rateLimit: ctx.authRateLimit } };
   app.post("/auth/prelogin", limited, async (req): Promise<PreloginResponse> => {
     const { email } = parse(PreloginRequest, req.body);
     const user = await ctx.db.query.users.findFirst({
@@ -228,6 +227,7 @@ export function publicAuthRoutes(app: FastifyInstance, ctx: Ctx): void {
 }
 
 export function privateAuthRoutes(app: FastifyInstance, ctx: Ctx): void {
+  const limited = { config: { rateLimit: ctx.authRateLimit } };
   app.post("/auth/logout", async (req, reply) => {
     await ctx.db.delete(sessions).where(eq(sessions.id, getAuth(req).sessionId));
     return reply.status(204).send();

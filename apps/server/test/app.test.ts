@@ -1,9 +1,10 @@
 import { sql } from "drizzle-orm";
-import { describe, expect, test } from "vitest";
+import { describe, expect, inject, test } from "vitest";
 import { z } from "zod";
+import { buildApp } from "../src/app";
 import { errors } from "../src/http/errors";
 import { parse } from "../src/http/validate";
-import { useTestApp } from "./helpers";
+import { testConfig, useTestApp } from "./helpers";
 
 const t = useTestApp();
 
@@ -62,5 +63,20 @@ describe("app foundation", () => {
   test("migrations created the schema", async () => {
     const rows = await t.db.execute(sql`select count(*)::int as n from users`);
     expect(rows[0]).toEqual({ n: 0 });
+  });
+
+  test("the auth rate limit can be configured", async () => {
+    const app = await buildApp({
+      db: t.db,
+      config: testConfig(inject("databaseUrl")),
+      logger: false,
+      authRateLimit: { max: 2, timeWindow: "1 minute" },
+    });
+    const prelogin = () =>
+      app.inject({ method: "POST", url: "/api/v1/auth/prelogin", payload: { email: "a@b.cd" } });
+    expect((await prelogin()).statusCode).toBe(200);
+    expect((await prelogin()).statusCode).toBe(200);
+    expect((await prelogin()).statusCode).toBe(429);
+    await app.close();
   });
 });

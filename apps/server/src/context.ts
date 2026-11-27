@@ -10,4 +10,5 @@ export type Ctx = {
   now: () => Date;
   limiter: FailureLimiter;
   webauthn: WebauthnService;
+  authRateLimit: { max: number; timeWindow: string };
 };

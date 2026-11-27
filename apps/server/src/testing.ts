@@ -37,6 +37,8 @@ export async function startTestServer(options: {
   databaseUrl: string;
   now?: () => Date;
   webauthnOrigin?: string;
+  port?: number;
+  authRateLimitMax?: number;
 }): Promise<TestServer> {
   const { db, close } = createDb(options.databaseUrl);
   await db.execute(
@@ -47,6 +49,10 @@ export async function startTestServer(options: {
     db,
     now,
     logger: false,
+    authRateLimit:
+      options.authRateLimitMax === undefined
+        ? undefined
+        : { max: options.authRateLimitMax, timeWindow: "1 minute" },
     config: {
       databaseUrl: options.databaseUrl,
       serverSecret: new Uint8Array(32).fill(1),
@@ -61,7 +67,7 @@ export async function startTestServer(options: {
       trustProxy: false,
     },
   });
-  await app.listen({ port: 0, host: "127.0.0.1" });
+  await app.listen({ port: options.port ?? 0, host: "127.0.0.1" });
   const { port } = app.server.address() as AddressInfo;
   const url = `http://127.0.0.1:${port}`;
   return {
