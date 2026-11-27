@@ -172,8 +172,8 @@ describe("account operations", () => {
   test("a sync delayed across changePassword does not lock the changing device", async () => {
     let held: Promise<void> | null = null;
     const gated: typeof fetch = async (input, init) => {
-      const response = await fetch(input, init);
       const gate = String(input).includes("/sync") ? held : null;
+      const response = await fetch(input, init);
       if (gate) await gate;
       return response;
     };
@@ -210,5 +210,84 @@ describe("account operations", () => {
       VaultLockedError,
     );
     await expect(a.store.createFolder("f")).rejects.toBeInstanceOf(VaultLockedError);
+  });
+});
+
+describe("review fixes", () => {
+  test("resolving 'theirs' never downgrades a newer synced version", async () => {
+    const a = await signedInClient(env);
+    const b = await signedInClient(env, { email: a.email, register: false });
+    const item = await a.store.createItem(loginPayload("Shared"));
+    await b.store.sync();
+    const v2 = await b.store.updateItem(item.id, { ...payloadOf(item), name: "B v2" }, null);
+    const error = (await a.store
+      .updateItem(item.id, { ...payloadOf(item), name: "A" }, null)
+      .catch((e: unknown) => e)) as ConflictError;
+    await b.store.updateItem(item.id, { ...payloadOf(v2), name: "B v3" }, null);
+    await a.store.sync();
+    await a.store.resolveConflict(error, "theirs");
+    const onA = unlocked(a.store).items.find((i) => i.id === item.id);
+    expect(onA && payloadOf(onA).name).toBe("B v3");
+  });
+
+  test("'mine' keeps the other device's current password in history", async () => {
+    const a = await signedInClient(env);
+    const b = await signedInClient(env, { email: a.email, register: false });
+    const item = await a.store.createItem(loginPayload("Shared", "P0"));
+    await b.store.sync();
+    const base = payloadOf(item);
+    if (base.type !== "login") throw new Error("login expected");
+    await b.store.updateItem(item.id, { ...base, login: { ...base.login, password: "P1" } }, null);
+    const error = (await a.store
+      .updateItem(item.id, { ...base, name: "Renamed by A" }, null)
+      .catch((e: unknown) => e)) as ConflictError;
+    expect(error).toBeInstanceOf(ConflictError);
+    const resolved = await a.store.resolveConflict(error, "mine");
+    if (!("status" in resolved)) throw new Error("item expected");
+    const result = payloadOf(resolved);
+    if (result.type !== "login") throw new Error("login expected");
+    expect(result.name).toBe("Renamed by A");
+    expect(result.login.password).toBe("P0");
+    expect(result.passwordHistory.map((h) => h.password)).toContain("P1");
+  });
+
+  test("deleteFolder waits past a sync that started before the delete", async () => {
+    let held: Promise<void> | null = null;
+    const gated: typeof fetch = async (input, init) => {
+      const gate = String(input).includes("/sync") ? held : null;
+      const response = await fetch(input, init);
+      if (gate) await gate;
+      return response;
+    };
+    const a = await signedInClient(env, { fetch: gated });
+    const folder = await a.store.createFolder("Work");
+    const item = await a.store.createItem(loginPayload("In folder"), folder.id);
+    let release: () => void = () => {};
+    held = new Promise<void>((r) => {
+      release = r;
+    });
+    const stale = a.store.sync();
+    await new Promise((r) => setTimeout(r, 100));
+    const deleting = a.store.deleteFolder(folder.id);
+    await new Promise((r) => setTimeout(r, 100));
+    held = null;
+    release();
+    await stale;
+    await deleting;
+    expect(unlocked(a.store).items.find((i) => i.id === item.id)?.folderId).toBeNull();
+  });
+
+  test("a conflict from a previous session cannot be resolved", async () => {
+    const a = await signedInClient(env);
+    const b = await signedInClient(env, { email: a.email, register: false });
+    const item = await a.store.createItem(loginPayload("Shared"));
+    await b.store.sync();
+    await b.store.updateItem(item.id, { ...payloadOf(item), name: "B" }, null);
+    const error = (await a.store
+      .updateItem(item.id, { ...payloadOf(item), name: "A" }, null)
+      .catch((e: unknown) => e)) as ConflictError;
+    a.store.lock();
+    await a.store.unlock(a.password);
+    await expect(a.store.resolveConflict(error, "mine")).rejects.toBeInstanceOf(VaultLockedError);
   });
 });

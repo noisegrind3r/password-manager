@@ -95,7 +95,7 @@ export class VaultStore {
   private generation = 0;
   private openingGeneration: number | null = null;
   private lockDeadline = 0;
-  private changingPassword = false;
+  private changingPassword = 0;
 
   constructor(options: VaultStoreOptions) {
     this.api = options.api;
@@ -283,6 +283,8 @@ export class VaultStore {
   async deleteFolder(id: string): Promise<void> {
     this.requireSession();
     await this.call(() => this.api.deleteFolder(id));
+    // A sync already in flight may predate the delete; let it finish, then ask again.
+    await this.syncing?.catch(() => {});
     await this.sync();
   }
 
@@ -311,10 +313,13 @@ export class VaultStore {
     choice: "mine" | "theirs",
   ): Promise<VaultItem | VaultFolder> {
     const session = this.requireSession();
+    if (error.owner !== session) throw new VaultLockedError();
     const c = error.conflict;
     if (c.kind === "item") {
       if (choice === "theirs") return this.applyItem(session, c.theirsRecord);
-      return this.putItem(session, c.id, c.theirsRecord.revision, c.mine.payload, c.mine.folderId);
+      const nowIso = new Date(this.clock.now()).toISOString();
+      const payload = withPasswordHistory(c.theirs, c.mine.payload, nowIso);
+      return this.putItem(session, c.id, c.theirsRecord.revision, payload, c.mine.folderId);
     }
     if (choice === "theirs") return this.applyFolder(session, c.theirsRecord);
     return this.putFolder(session, c.id, c.theirsRecord.revision, c.mine.name);
@@ -343,14 +348,14 @@ export class VaultStore {
   /** The new wrapped key is remembered so the next sync does not mistake it for an outside change. */
   async changePassword(newPassword: string): Promise<void> {
     const session = this.requireSession();
-    this.changingPassword = true;
+    this.changingPassword += 1;
     try {
       const protectedUserKey = await this.call(() =>
         this.auth.changePassword(newPassword, session.keys.userKey),
       );
       if (this.session === session) session.protectedUserKey = protectedUserKey;
     } finally {
-      this.changingPassword = false;
+      this.changingPassword -= 1;
     }
   }
 
@@ -380,6 +385,8 @@ export class VaultStore {
 
   protected applyItem(session: Session, record: ItemRecord): VaultItem {
     if (this.session !== session) throw new VaultLockedError();
+    const cached = session.items.get(record.id);
+    if (cached && cached.revision > record.revision) return cached;
     const item = decryptItem(session.keys, session.userId, record);
     session.items.set(item.id, item);
     this.publish();
@@ -408,13 +415,16 @@ export class VaultStore {
       const current = conflictRecord<ItemRecord>(error);
       if (!current) throw error;
       if (this.session !== session) throw new VaultLockedError();
-      throw new ConflictError({
-        kind: "item",
-        id,
-        mine: { payload, folderId },
-        theirs: decryptItem(session.keys, session.userId, current),
-        theirsRecord: current,
-      });
+      throw new ConflictError(
+        {
+          kind: "item",
+          id,
+          mine: { payload, folderId },
+          theirs: decryptItem(session.keys, session.userId, current),
+          theirsRecord: current,
+        },
+        session,
+      );
     }
   }
 
@@ -432,18 +442,23 @@ export class VaultStore {
       const current = conflictRecord<FolderRecord>(error);
       if (!current) throw error;
       if (this.session !== session) throw new VaultLockedError();
-      throw new ConflictError({
-        kind: "folder",
-        id,
-        mine: { name },
-        theirs: decryptFolder(session.keys, session.userId, current),
-        theirsRecord: current,
-      });
+      throw new ConflictError(
+        {
+          kind: "folder",
+          id,
+          mine: { name },
+          theirs: decryptFolder(session.keys, session.userId, current),
+          theirsRecord: current,
+        },
+        session,
+      );
     }
   }
 
   protected applyFolder(session: Session, record: FolderRecord): VaultFolder {
     if (this.session !== session) throw new VaultLockedError();
+    const cached = session.folders.get(record.id);
+    if (cached && cached.revision > record.revision) return cached;
     const folder = decryptFolder(session.keys, session.userId, record);
     session.folders.set(folder.id, folder);
     this.publish();
@@ -451,6 +466,7 @@ export class VaultStore {
   }
 
   private handleSignedOut(): void {
+    this.generation += 1;
     this.discardPending();
     this.closeSession();
     this.setSnapshot({ state: "signed-out" });
@@ -570,7 +586,7 @@ export class VaultStore {
     }
     if (this.session !== session) return;
     // A response that overlapped our own password change may carry the old key; do not lock on it.
-    const ownChange = this.changingPassword || keyAtStart !== session.protectedUserKey;
+    const ownChange = this.changingPassword > 0 || keyAtStart !== session.protectedUserKey;
     if (response.account.protectedUserKey !== session.protectedUserKey && !ownChange) {
       this.lock("password-changed");
       return;

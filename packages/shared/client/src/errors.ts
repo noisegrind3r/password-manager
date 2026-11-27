@@ -59,7 +59,11 @@ export type FolderConflict = {
 
 /** The object was changed on another device; resolve with VaultStore.resolveConflict(). */
 export class ConflictError extends Error {
-  constructor(readonly conflict: ItemConflict | FolderConflict) {
+  constructor(
+    readonly conflict: ItemConflict | FolderConflict,
+    /** The store session that raised it; resolving from another session is refused. */
+    readonly owner: unknown,
+  ) {
     super(`${conflict.kind} ${conflict.id} was changed on another device`);
     this.name = "ConflictError";
   }
