@@ -176,7 +176,7 @@ POST /auth/2fa {challengeToken, method, code | webauthnAssertion} → как у�
 
 | Таблица | Поля |
 |---|---|
-| `users` | `id uuid, email citext unique, email_verified, kdf_salt, kdf_params jsonb, auth_hash, protected_user_key, public_key, encrypted_private_key, role (user\|admin), disabled_at, vault_revision bigint, created_at, updated_at` |
+| `users` | `id uuid, email citext unique, email_verified, kdf_salt, kdf_params jsonb, auth_hash, protected_user_key, public_key, encrypted_private_key, role (user\|admin), disabled_at, vault_revision bigint, settings jsonb, created_at, updated_at` |
 | `sessions` | `id, user_id, token_hash, device_name, device_type (web\|extension\|mobile), created_at, last_used_at, expires_at` |
 | `totp_secrets` | `user_id PK, encrypted_secret, last_used_step, enabled_at` |
 | `webauthn_credentials` | `id, user_id, credential_id unique, public_key, sign_count, transports, name, created_at, last_used_at` |
@@ -188,6 +188,7 @@ POST /auth/2fa {challengeToken, method, code | webauthnAssertion} → как у�
 | `instance_settings` | одна строка: `registration_mode, require_2fa` |
 
 - `id` записей и папок генерирует клиент (они нужны для AAD до шифрования). Вставка с `id`, занятым другим пользователем, отклоняется.
+- `users.settings` — несекретные пользовательские настройки, общие для всех клиентов, проверяются Zod-схемой: `{ defaultUriMatch: "domain" | "host", lockTimeoutMinutes: number }`. По умолчанию `{ "domain", 15 }`.
 - Корзина: `deleted_at`. Записи старше 30 дней в корзине удаляются окончательно фоновой задачей сервера.
 - Типы `security_events`: `login_success, login_failed, 2fa_failed, password_changed, 2fa_enabled, 2fa_disabled, recovery_used, recovery_regenerated, session_revoked, export, import, account_deleted`.
 
@@ -223,6 +224,7 @@ auth      POST /auth/prelogin | /auth/register | /auth/login | /auth/2fa | /auth
 account   GET  /account                PUT /account/password       DELETE /account
           GET  /account/sessions       DELETE /account/sessions/:id
           GET  /account/events
+          GET|PUT /account/settings
 2fa       POST /2fa/totp/setup | /2fa/totp/confirm        DELETE /2fa/totp
           POST /2fa/webauthn/options | /2fa/webauthn/verify     DELETE /2fa/webauthn/:id
           POST /2fa/recovery/regenerate
@@ -245,7 +247,7 @@ health    GET /health
 ### 7.1 Синхронизация
 
 - Любое изменение в одной транзакции увеличивает `users.vault_revision` и записывает новое значение в `revision` изменённой строки.
-- `GET /sync?since=<rev>` возвращает папки и записи с `revision > since` (включая tombstone с `deletedAt`) и текущую `revision`. Без `since` возвращается полный снимок. Вместе с ним приходят `protectedUserKey` и `kdfParams`, чтобы клиент заметил смену мастер-пароля на другом устройстве.
+- `GET /sync?since=<rev>` возвращает папки и записи с `revision > since` (включая tombstone с `deletedAt`) и текущую `revision`. Без `since` возвращается полный снимок. Вместе с ним приходят `protectedUserKey`, `kdfParams` и `settings`, чтобы клиент заметил смену мастер-пароля или настроек на другом устройстве.
 - `PUT /items/:id` и `PUT /folders/:id` требуют `If-Match: <revision>`. При несовпадении сервер отвечает `409 conflict` с актуальной версией, клиент предлагает выбрать «мою» или «серверную».
 - Клиенты синхронизируются при разблокировке, при открытии popup, после своих изменений и каждые 5 минут, пока хранилище разблокировано.
 
@@ -267,10 +269,17 @@ Content script никогда не получает ключи и список �
 
 - Только по действию пользователя: выбор в inline-списке, кнопка в popup, `Ctrl+Shift+L` (когда для сайта ровно одно совпадение). При загрузке страницы ничего не заполняется.
 - Сопоставление по `uri.match`:
-  - `domain` (по умолчанию) — eTLD+1 через `tldts`;
+  - `domain` — eTLD+1 через `tldts`;
   - `host` — точное совпадение хоста;
   - `exact` — точное совпадение URL без query и fragment;
   - `never` — запись исключается из подсказок.
+- **Режим по умолчанию** для новых записей задаётся пользовательской настройкой `defaultUriMatch` (`domain` или `host`, изначально `domain`). В каждой записи режим можно переопределить. Импорт из LastPass использует `defaultUriMatch`.
+- **Ранжирование совпадений.** Подходящие записи делятся на группы по убыванию точности:
+  1. «Этот сайт»: хост URI записи совпадает с хостом страницы (сюда же попадают совпадения `exact` и `host`);
+  2. «Другие на `<eTLD+1>`»: совпадение только по домену в режиме `domain`.
+
+  Внутри группы записи упорядочены: сначала избранное, потом по названию. Inline-список и popup показывают группы с заголовками. `Ctrl+Shift+L` заполняет сразу, только если в **первой непустой группе** ровно одна запись, иначе открывает список выбора. Так `pgadmin-stage.site.com` и `pgadmin-prod.site.com` с режимом `domain` видят друг друга только во второй группе, а горячая клавиша на каждом из них подставляет свою запись.
+- Для одного сайта допускается любое количество записей. В списке выбора каждая запись показывается с названием и логином.
 - Перед вставкой проверяется:
   - origin фрейма, содержащего поле, совпадает с записью;
   - не происходит даунгрейд со схемы `https` записи на `http` страницы;
@@ -280,7 +289,7 @@ Content script никогда не получает ключи и список �
 
 ### 8.3 Сохранение и обновление паролей
 
-При отправке формы с паролем content script передаёт `{origin, username, password}` в SW. После навигации inline-фрейм предлагает «Сохранить» или «Обновить». При обновлении старый пароль переносится в `passwordHistory`. Если сервер недоступен или хранилище заблокировано, плашка сообщает, что сохранить невозможно, и данные не сохраняются.
+При отправке формы с паролем content script передаёт `{url, username, password}` в SW. Новая запись сохраняет URL страницы (схема, хост, путь, без query и fragment) с режимом `defaultUriMatch`, так что хост всегда известен и ранжирование (8.2) работает даже в режиме `domain`. «Обновить» предлагается, если в первой группе совпадений есть запись с тем же `username`, иначе «Сохранить». После навигации inline-фрейм предлагает «Сохранить» или «Обновить». При обновлении старый пароль переносится в `passwordHistory`. Если сервер недоступен или хранилище заблокировано, плашка сообщает, что сохранить невозможно, и данные не сохраняются.
 
 ### 8.4 Хранение, блокировка, буфер
 
@@ -316,7 +325,7 @@ Content script никогда не получает ключи и список �
 | LastPass | Запись |
 |---|---|
 | `url == "http://sn"` | `type: note`, `notes = extra` (включая структурированные `NoteType:...` как текст) |
-| `url` | `login.uris = [{uri, match: "domain"}]` (пустой URL дает пустой список) |
+| `url` | `login.uris = [{uri, match: defaultUriMatch}]` (пустой URL даёт пустой список) |
 | `username`, `password`, `totp` | соответствующие поля `login` |
 | `extra` (у логинов) | `notes` |
 | `name` | `name`. Если пусто, берётся хост URL, иначе «Без названия». |
