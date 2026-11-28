@@ -1,10 +1,16 @@
 import type { SecurityEventInfo } from "@pm/api";
 import { Banner, Spinner } from "@pm/ui";
 import { useEffect, useState } from "react";
-import { t } from "../../i18n/t";
+import { ru } from "../../i18n/ru";
+import { type MessageKey, t } from "../../i18n/t";
 import { errorMessage } from "../../lib/errors";
 import { useVaultStore } from "../../vault/VaultProvider";
 import { formatDate } from "./format";
+
+function eventLabel(type: string): string {
+  const key = `event.${type}`;
+  return key in ru ? t(key as MessageKey) : type;
+}
 
 function shortAgent(agent: string | null): string {
   if (!agent) return "";
@@ -50,7 +56,7 @@ export function EventsSettings() {
           {events.map((event, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: events have no id and the list is static
             <li key={index}>
-              <p>{t(`event.${event.type}`)}</p>
+              <p>{eventLabel(event.type)}</p>
               <p className="text-muted text-xs">
                 {[formatDate(event.createdAt), event.ip, shortAgent(event.userAgent)]
                   .filter(Boolean)

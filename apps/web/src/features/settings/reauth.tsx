@@ -4,6 +4,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -46,6 +47,9 @@ export function ReauthProvider({ children }: { children: ReactNode }) {
       else waiter.reject(new ReauthCancelledError());
     }
   }, []);
+
+  // pending callers must not hang if the provider goes away
+  useEffect(() => () => settle(false), [settle]);
 
   const run = useMemo<Run>(
     () => async (action) => {

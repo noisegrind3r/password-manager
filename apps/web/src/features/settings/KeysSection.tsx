@@ -44,10 +44,17 @@ export function KeysSection({
     if (!label) return;
     void run(async () => {
       const optionsJSON = await reauth(() => store.api.webauthnOptions());
-      const response = await startRegistration({ optionsJSON: optionsJSON as RegistrationOptions });
-      const result = await store.api.webauthnVerify(
-        label,
-        response as unknown as Record<string, unknown>,
+      let response: Awaited<ReturnType<typeof startRegistration>>;
+      try {
+        response = await startRegistration({ optionsJSON: optionsJSON as RegistrationOptions });
+      } catch (caught) {
+        // the user dismissed the browser prompt: nothing to report
+        if (caught instanceof Error && ["NotAllowedError", "AbortError"].includes(caught.name))
+          return;
+        throw caught;
+      }
+      const result = await reauth(() =>
+        store.api.webauthnVerify(label, response as unknown as Record<string, unknown>),
       );
       setName("");
       await onChanged();

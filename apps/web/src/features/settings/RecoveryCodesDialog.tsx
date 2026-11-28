@@ -9,7 +9,7 @@ function download(codes: string[]) {
   link.href = url;
   link.download = "recovery-codes.txt";
   link.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 /** Shown once. The codes live only in the caller's state until the dialog is closed. */

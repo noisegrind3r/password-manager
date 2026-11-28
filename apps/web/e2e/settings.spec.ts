@@ -112,6 +112,13 @@ test("asks for the master password when the server requires re-authentication", 
   await expect(page.getByTestId("totp-secret")).toBeVisible();
 });
 
+test("unknown settings paths land on the account page", async ({ page }) => {
+  const { password } = await registerUser(page);
+  await page.goto("/settings/nope");
+  await unlock(page, password);
+  await expect(page).toHaveURL(/\/settings\/account$/);
+});
+
 test("lists this device among sessions", async ({ page }) => {
   await registerUser(page);
   await page.getByRole("link", { name: "Настройки" }).click();

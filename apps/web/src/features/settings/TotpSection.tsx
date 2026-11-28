@@ -57,7 +57,7 @@ export function TotpSection({
   function confirm(event: FormEvent) {
     event.preventDefault();
     void run(async () => {
-      const response = await store.api.totpConfirm(code.trim());
+      const response = await reauth(() => store.api.totpConfirm(code.trim()));
       setSetup(null);
       setCode("");
       await onChanged();
@@ -95,9 +95,22 @@ export function TotpSection({
             onChange={(event) => setCode(event.target.value)}
           />
           <div>
-            <Button type="submit" variant="primary" loading={busy}>
-              {t("security.totp.confirm")}
-            </Button>
+            <div className="flex gap-2">
+              <Button type="submit" variant="primary" loading={busy}>
+                {t("security.totp.confirm")}
+              </Button>
+              <Button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setSetup(null);
+                  setCode("");
+                  setError(null);
+                }}
+              >
+                {t("common.cancel")}
+              </Button>
+            </div>
           </div>
         </form>
       ) : (

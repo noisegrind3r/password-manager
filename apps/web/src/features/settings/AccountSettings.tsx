@@ -1,9 +1,11 @@
 import type { UserSettings } from "@pm/api";
 import { Button, ConfirmDialog, PasswordField, SelectField, TextField, useToast } from "@pm/ui";
-import { type FormEvent, useState } from "react";
+import { hibpCount } from "@pm/vault";
+import { type FormEvent, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { t } from "../../i18n/t";
 import { errorMessage } from "../../lib/errors";
+import { createLatest } from "../../lib/latest";
 import { useVault, useVaultStore } from "../../vault/VaultProvider";
 import { StrengthMeter, useStrength } from "../auth/StrengthMeter";
 import { ReauthCancelledError, useReauth } from "./reauth";
@@ -78,6 +80,8 @@ function PasswordChange({ email }: { email: string }) {
   const [repeat, setRepeat] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [breached, setBreached] = useState(false);
+  const breachCheck = useRef(createLatest());
   const strength = useStrength(password, [email]);
   const mismatch = repeat !== "" && repeat !== password;
   const canSubmit =
@@ -86,6 +90,17 @@ function PasswordChange({ email }: { email: string }) {
     strength.score >= 3 &&
     password === repeat;
 
+  async function checkBreach() {
+    if (!password) return;
+    const isCurrent = breachCheck.current.begin();
+    try {
+      const count = await hibpCount(password);
+      if (isCurrent()) setBreached(count > 0);
+    } catch {
+      if (isCurrent()) setBreached(false);
+    }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!canSubmit) return;
@@ -93,6 +108,8 @@ function PasswordChange({ email }: { email: string }) {
     setError(null);
     try {
       await reauth(() => store.changePassword(password));
+      breachCheck.current.begin();
+      setBreached(false);
       setPassword("");
       setRepeat("");
       toast(t("settings.passwordChanged"), "success");
@@ -111,9 +128,19 @@ function PasswordChange({ email }: { email: string }) {
         hideLabel={t("common.hide")}
         required
         value={password}
-        onChange={(event) => setPassword(event.target.value)}
+        onChange={(event) => {
+          setPassword(event.target.value);
+          breachCheck.current.begin();
+          setBreached(false);
+        }}
+        onBlur={() => void checkBreach()}
       />
       <StrengthMeter score={strength.shown} hasPassword={password !== ""} />
+      {breached ? (
+        <p role="status" className="text-sm text-warning">
+          {t("auth.register.breached")}
+        </p>
+      ) : null}
       <PasswordField
         label={t("settings.repeatNewPassword")}
         showLabel={t("common.show")}

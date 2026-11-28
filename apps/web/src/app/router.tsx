@@ -71,7 +71,7 @@ export function createRouter() {
                     { path: "security", element: <SecuritySettings /> },
                     { path: "devices", element: <DevicesSettings /> },
                     { path: "events", element: <EventsSettings /> },
-                    { path: "*", element: <Navigate to="account" replace /> },
+                    { path: "*", element: <Navigate to="/settings/account" replace /> },
                   ],
                 },
                 {

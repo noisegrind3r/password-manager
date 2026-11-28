@@ -1,6 +1,6 @@
 import type { SessionInfo } from "@pm/api";
 import { Banner, Button, Spinner, useToast } from "@pm/ui";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n/t";
 import { errorMessage } from "../../lib/errors";
 import { useVaultStore } from "../../vault/VaultProvider";
@@ -13,12 +13,22 @@ export function DevicesSettings() {
   const [error, setError] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
 
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   const load = useCallback(async () => {
     try {
-      setSessions(await store.api.sessions());
+      const value = await store.api.sessions();
+      if (!mounted.current) return;
+      setSessions(value);
       setError(null);
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (mounted.current) setError(errorMessage(caught));
     }
   }, [store]);
 
@@ -35,7 +45,7 @@ export function DevicesSettings() {
     } catch (caught) {
       toast(errorMessage(caught), "error");
     } finally {
-      setRevoking(null);
+      if (mounted.current) setRevoking(null);
     }
   }
 
