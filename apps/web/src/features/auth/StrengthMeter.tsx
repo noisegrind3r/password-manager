@@ -1,6 +1,7 @@
 import { passwordStrength } from "@pm/vault";
 import { useEffect, useRef, useState } from "react";
 import { type MessageKey, t } from "../../i18n/t";
+import { createInputGeneration } from "../../lib/input-generation";
 
 const BAR = ["bg-danger", "bg-danger", "bg-warning", "bg-accent", "bg-accent"] as const;
 
@@ -14,25 +15,28 @@ export function useStrength(
   delay = 200,
 ): { score: number | null; shown: number } {
   const [state, setState] = useState<{ generation: number; score: number } | null>(null);
-  // counts input changes; a score is current only for the generation it was computed in
-  const generation = useRef(0);
+  // bumps on the render where the inputs change, so a score from earlier inputs is never "current"
+  const generations = useRef<ReturnType<typeof createInputGeneration> | null>(null);
+  generations.current ??= createInputGeneration();
   const inputsKey = userInputs.join(String.fromCharCode(0));
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `inputsKey` stands for userInputs
+  const generation = generations.current.at(password, inputsKey);
+  const latest = useRef(generation);
+  latest.current = generation;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `generation` tracks password and inputs
   useEffect(() => {
-    generation.current += 1;
-    const mine = generation.current;
     if (!password) return;
+    const mine = generation;
     const timer = setTimeout(() => {
       passwordStrength(password, userInputs).then(
         (score) => {
-          if (mine === generation.current) setState({ generation: mine, score });
+          if (mine === latest.current) setState({ generation: mine, score });
         },
         () => {},
       );
     }, delay);
     return () => clearTimeout(timer);
-  }, [password, inputsKey, delay]);
-  const score = password && state?.generation === generation.current ? state.score : null;
+  }, [generation, delay]);
+  const score = password && state?.generation === generation ? state.score : null;
   return { score, shown: score ?? state?.score ?? 0 };
 }
 
