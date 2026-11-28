@@ -10,6 +10,9 @@ Self-hosted zero-knowledge менеджер паролей. Архитектур
 | `packages/shared/api` | Zod-схемы и типы протокола (общие для сервера и клиентов) |
 | `packages/shared/crypto` | Клиентская криптография: Argon2id, XChaCha20-Poly1305, ключи аккаунта |
 | `packages/shared/vault` | Модель записей хранилища и их шифрование |
+| `packages/shared/client` | Логика клиента: API-клиент, сессия, хранилище |
+| `packages/shared/ui` | UI-кит (React-компоненты) |
+| `apps/web` | Веб-хранилище (React + Vite) |
 | `apps/server` | REST API (Fastify + PostgreSQL) |
 | `deploy/` | Docker Compose для разработки |
 
@@ -29,6 +32,22 @@ pnpm dev               # http://127.0.0.1:8080/api/v1/health
 
 Если порт 5432 уже занят, измените опубликованный порт в `deploy/docker-compose.dev.yml` и
 `DATABASE_URL` в `apps/server/.env` так, чтобы они совпадали.
+
+Веб-хранилище (после запуска сервера на :8080, в его `.env` — `WEBAUTHN_ORIGIN=http://localhost:5173`):
+
+```bash
+pnpm --filter @pm/web dev          # http://localhost:5173, /api проксируется на :8080
+```
+
+Проверки интерфейса:
+
+```bash
+pnpm exec playwright install chromium   # один раз
+pnpm test:e2e                            # Playwright: поднимает PostgreSQL и API сам, нужен Docker
+```
+
+E2E использует порты 18787 (API), 18788 (управляющий канал) и 4173 (веб); Docker нужен для PostgreSQL.
+CSP включена на собранной версии (`vite preview` и далее в production); dev-сервер Vite её не выставляет.
 
 Проверки (из корня):
 

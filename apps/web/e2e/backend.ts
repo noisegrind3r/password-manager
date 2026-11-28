@@ -3,12 +3,18 @@ import { startTestDatabase, startTestServer } from "@pm/server/testing";
 import { API_PORT, CONTROL_PORT, WEB_PORT } from "./ports";
 
 const database = await startTestDatabase();
-const server = await startTestServer({
-  databaseUrl: database.url,
-  port: API_PORT,
-  webauthnOrigin: `http://localhost:${WEB_PORT}`,
-  authRateLimitMax: 10_000,
-});
+let server: Awaited<ReturnType<typeof startTestServer>>;
+try {
+  server = await startTestServer({
+    databaseUrl: database.url,
+    port: API_PORT,
+    webauthnOrigin: `http://localhost:${WEB_PORT}`,
+    authRateLimitMax: 10_000,
+  });
+} catch {
+  await database.stop().catch(() => undefined);
+  process.exit(1);
+}
 
 /** Test-only control channel on localhost: invites for new test users. */
 const control = createServer((req, res) => {
@@ -31,10 +37,20 @@ const control = createServer((req, res) => {
 });
 control.listen(CONTROL_PORT, "127.0.0.1");
 
+let shuttingDown = false;
 async function shutdown() {
-  control.close();
-  await server.close();
-  await database.stop();
+  if (shuttingDown) return;
+  shuttingDown = true;
+  setTimeout(() => process.exit(1), 10_000).unref();
+  try {
+    control.close();
+  } catch {}
+  try {
+    await server.close();
+  } catch {}
+  try {
+    await database.stop();
+  } catch {}
   process.exit(0);
 }
 process.on("SIGINT", () => void shutdown());
