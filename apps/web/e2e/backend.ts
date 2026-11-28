@@ -1,14 +1,12 @@
 import { createServer } from "node:http";
 import { startTestDatabase, startTestServer } from "@pm/server/testing";
-
-export const API_PORT = 18787;
-export const CONTROL_PORT = 18788;
+import { API_PORT, CONTROL_PORT, WEB_PORT } from "./ports";
 
 const database = await startTestDatabase();
 const server = await startTestServer({
   databaseUrl: database.url,
   port: API_PORT,
-  webauthnOrigin: "http://localhost:4173",
+  webauthnOrigin: `http://localhost:${WEB_PORT}`,
   authRateLimitMax: 10_000,
 });
 

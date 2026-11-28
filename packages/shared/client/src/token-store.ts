@@ -15,7 +15,9 @@ export function memoryTokenStore(initial: string | null = null): TokenStore {
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-export function localStorageTokenStore(storage: StorageLike, key = "pm.session"): TokenStore {
+export const SESSION_KEY = "pm.session";
+
+export function localStorageTokenStore(storage: StorageLike, key = SESSION_KEY): TokenStore {
   return {
     get: () => storage.getItem(key),
     set: (token) => {

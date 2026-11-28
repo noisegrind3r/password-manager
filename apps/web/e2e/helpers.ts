@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { type BrowserContext, test as base, expect, type Page } from "@playwright/test";
+import { CONTROL_PORT } from "./ports";
 
 export { expect };
 
@@ -10,7 +11,10 @@ export const uniqueEmail = (prefix = "user") =>
 
 const HIBP = "https://api.pwnedpasswords.com/**";
 
-/** Fails the test on page errors and console errors (except plain 4xx "Failed to load resource"). */
+/**
+ * Fails the test on page errors and console errors. All "Failed to load resource" lines are
+ * ignored: HTTP error statuses are part of normal flows.
+ */
 export async function guardContext(context: BrowserContext): Promise<string[]> {
   const errors: string[] = [];
   context.on("console", (message) => {
@@ -37,7 +41,9 @@ export const test = base.extend<{ consoleErrors: string[] }>({
 });
 
 export async function invite(role: "user" | "admin" = "user"): Promise<string> {
-  const response = await fetch(`http://127.0.0.1:18788/invite?role=${role}`, { method: "POST" });
+  const response = await fetch(`http://127.0.0.1:${CONTROL_PORT}/invite?role=${role}`, {
+    method: "POST",
+  });
   if (!response.ok) throw new Error(`invite failed: ${response.status}`);
   return ((await response.json()) as { token: string }).token;
 }

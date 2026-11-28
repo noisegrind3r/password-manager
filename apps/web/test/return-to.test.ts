@@ -7,6 +7,7 @@ test("accepts only same-origin absolute paths", () => {
   expect(safeReturnTo("//evil.example")).toBeNull();
   expect(safeReturnTo("https://evil.example")).toBeNull();
   expect(safeReturnTo("/\\evil.example")).toBeNull();
+  expect(safeReturnTo("/	/evil.example")).toBeNull();
   expect(safeReturnTo("vault")).toBeNull();
   expect(safeReturnTo(null)).toBeNull();
   expect(safeReturnTo("/unlock")).toBeNull();

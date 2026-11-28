@@ -4,6 +4,7 @@
 
 @media print {
   .no-print {
+    /* biome-ignore lint/complexity/noImportantStyles: print must beat utility classes */
     display: none !important;
   }
 }
