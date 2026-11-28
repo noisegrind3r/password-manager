@@ -1,11 +1,12 @@
 import type { VaultItem } from "@pm/client";
 import { Banner, Button, Spinner } from "@pm/ui";
 import { type AuditResult, auditVault } from "@pm/vault";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n/t";
 import { errorMessage } from "../../lib/errors";
 import { useVault } from "../../vault/VaultProvider";
 import { type AuditEntry, AuditSection } from "./AuditSection";
+import { auditSignature } from "./audit-signature";
 import { useLeakCheck } from "./use-leak-check";
 
 const NO_ITEMS: readonly VaultItem[] = [];
@@ -13,15 +14,19 @@ const NO_ITEMS: readonly VaultItem[] = [];
 export function AuditPage() {
   const snapshot = useVault();
   const items = snapshot.state === "unlocked" ? snapshot.items : NO_ITEMS;
+  const signature = useMemo(() => auditSignature(items), [items]);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
   const [result, setResult] = useState<AuditResult | null>(null);
   const [auditError, setAuditError] = useState<string | null>(null);
-  const leak = useLeakCheck(items);
+  const leak = useLeakCheck(items, signature);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: signature is the content trigger; items are read via ref
   useEffect(() => {
     let active = true;
     setResult(null);
     setAuditError(null);
-    const input = items.flatMap((item) =>
+    const input = itemsRef.current.flatMap((item) =>
       item.status === "ok"
         ? [
             {
@@ -44,7 +49,7 @@ export function AuditPage() {
     return () => {
       active = false;
     };
-  }, [items]);
+  }, [signature]);
 
   const names = useMemo(() => {
     const map = new Map<string, string>();

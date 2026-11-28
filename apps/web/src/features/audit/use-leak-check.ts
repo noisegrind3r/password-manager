@@ -13,22 +13,24 @@ export type LeakState = {
 const IDLE: LeakState = { running: false, done: 0, total: 0, failed: false, leakedIds: null };
 
 /** Sequential HIBP check of live login passwords. Results stay in memory only; unmount cancels. */
-export function useLeakCheck(items: readonly VaultItem[]) {
+export function useLeakCheck(items: readonly VaultItem[], signature: string) {
   const [state, setState] = useState<LeakState>(IDLE);
   const run = useRef(0);
+  const latest = useRef(items);
+  latest.current = items;
 
-  // Unmount and any change of items cancel the loop and drop stale results.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: items is the invalidation trigger
+  // Unmount and any change of vault content (signature) cancel the loop and drop stale results.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: signature is the invalidation trigger
   useEffect(() => {
     return () => {
       run.current += 1;
       setState(IDLE);
     };
-  }, [items]);
+  }, [signature]);
 
   const start = useCallback(async () => {
     const byPassword = new Map<string, string[]>();
-    for (const item of items) {
+    for (const item of latest.current) {
       if (item.status !== "ok" || item.deletedAt !== null || item.payload.type !== "login")
         continue;
       const password = item.payload.login.password;
@@ -55,7 +57,7 @@ export function useLeakCheck(items: readonly VaultItem[]) {
     if (run.current === mine) {
       setState({ running: false, done, total, failed: false, leakedIds: leaked });
     }
-  }, [items]);
+  }, []);
 
   return { state, start };
 }
