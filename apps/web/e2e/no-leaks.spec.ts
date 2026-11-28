@@ -15,6 +15,7 @@ test("nothing secret is stored in the browser", async ({ page }) => {
     session: sessionStorage.length,
     databases: (await indexedDB.databases()).length,
   }));
+  expect(storage.local.map(([key]) => key)).toContain("pm.session");
   const allowed = ["pm.session", "pm.theme", "pm.lastEmail", "pm.rememberEmail"];
   for (const [key, value] of storage.local) {
     expect(allowed).toContain(key);

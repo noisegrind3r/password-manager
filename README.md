@@ -42,7 +42,7 @@ pnpm --filter @pm/web dev          # http://localhost:5173, /api проксир�
 Проверки интерфейса:
 
 ```bash
-pnpm exec playwright install chromium   # один раз
+pnpm --filter @pm/web exec playwright install chromium # один раз
 pnpm test:e2e                            # Playwright: поднимает PostgreSQL и API сам, нужен Docker
 ```
 

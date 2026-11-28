@@ -11,7 +11,10 @@ try {
     webauthnOrigin: `http://localhost:${WEB_PORT}`,
     authRateLimitMax: 10_000,
   });
-} catch {
+} catch (error) {
+  console.error(
+    `backend start failed: ${error instanceof Error ? error.message : "unknown error"}`,
+  );
   await database.stop().catch(() => undefined);
   process.exit(1);
 }
