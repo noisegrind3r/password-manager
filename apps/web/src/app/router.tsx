@@ -1,4 +1,8 @@
 import { createBrowserRouter, Navigate } from "react-router";
+import { LoginPage } from "../features/auth/LoginPage";
+import { RegisterPage } from "../features/auth/RegisterPage";
+import { TwoFactorPage } from "../features/auth/TwoFactorPage";
+import { UnlockPage } from "../features/auth/UnlockPage";
 import { t } from "../i18n/t";
 import { AppShell } from "./AppShell";
 import {
@@ -20,19 +24,17 @@ export function createRouter() {
         {
           element: <RequireSignedOut />,
           children: [
-            { path: "/login", element: <Placeholder title={t("auth.login.title")} /> },
-            { path: "/register", element: <Placeholder title={t("auth.register.title")} /> },
+            { path: "/login", element: <LoginPage /> },
+            { path: "/register", element: <RegisterPage /> },
           ],
         },
         {
           element: <RequirePendingSignIn />,
-          children: [
-            { path: "/login/2fa", element: <Placeholder title={t("auth.twoFactor.title")} /> },
-          ],
+          children: [{ path: "/login/2fa", element: <TwoFactorPage /> }],
         },
         {
           element: <RequireLocked />,
-          children: [{ path: "/unlock", element: <Placeholder title={t("auth.unlock.title")} /> }],
+          children: [{ path: "/unlock", element: <UnlockPage /> }],
         },
         {
           element: <RequireUnlocked />,
