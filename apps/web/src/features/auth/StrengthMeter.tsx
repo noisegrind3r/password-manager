@@ -1,7 +1,6 @@
 import { passwordStrength } from "@pm/vault";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type MessageKey, t } from "../../i18n/t";
-import { strengthKey } from "../../lib/latest";
 
 const BAR = ["bg-danger", "bg-danger", "bg-warning", "bg-accent", "bg-accent"] as const;
 
@@ -14,26 +13,26 @@ export function useStrength(
   userInputs: string[],
   delay = 200,
 ): { score: number | null; shown: number } {
-  const [state, setState] = useState<{ key: string; score: number } | null>(null);
-  const key = strengthKey(password, userInputs);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` stands for password + userInputs
+  const [state, setState] = useState<{ generation: number; score: number } | null>(null);
+  // counts input changes; a score is current only for the generation it was computed in
+  const generation = useRef(0);
+  const inputsKey = userInputs.join(String.fromCharCode(0));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `inputsKey` stands for userInputs
   useEffect(() => {
+    generation.current += 1;
+    const mine = generation.current;
     if (!password) return;
-    let active = true;
     const timer = setTimeout(() => {
       passwordStrength(password, userInputs).then(
         (score) => {
-          if (active) setState({ key, score });
+          if (mine === generation.current) setState({ generation: mine, score });
         },
         () => {},
       );
     }, delay);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [key, delay]);
-  const score = password && state?.key === key ? state.score : null;
+    return () => clearTimeout(timer);
+  }, [password, inputsKey, delay]);
+  const score = password && state?.generation === generation.current ? state.score : null;
   return { score, shown: score ?? state?.score ?? 0 };
 }
 

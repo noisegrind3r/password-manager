@@ -9,8 +9,3 @@ export function createLatest(): { begin: () => () => boolean } {
     },
   };
 }
-
-/** Key identifying what a strength score was computed for. */
-export function strengthKey(password: string, userInputs: string[]): string {
-  return JSON.stringify([password, userInputs]);
-}
