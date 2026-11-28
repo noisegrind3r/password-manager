@@ -54,6 +54,8 @@ export function parseLastPassCsv(
     skipEmptyLines: false,
     delimiter: ",",
   });
+  // An unterminated quote swallows every later record into one field.
+  if (parsed.errors.some((e) => e.type === "Quotes")) throw new ImportFormatError();
   const [header, ...records] = parsed.data;
   if (!header) throw new ImportFormatError();
   const index = new Map(header.map((name, i) => [name.trim().toLowerCase(), i]));
@@ -65,11 +67,21 @@ export function parseLastPassCsv(
     const line = i + 2;
     if (record.every((cell) => cell.trim() === "")) return;
     const get = (column: Column) => decodeHtmlEntities(record[index.get(column) ?? -1] ?? "");
-    const url = get("url").trim();
+    const rawUrl = get("url").trim();
+    // LastPass writes a bare scheme as the placeholder for "no URL".
+    const url = rawUrl === "http://" || rawUrl === "https://" ? "" : rawUrl;
     const extra = get("extra");
     const favorite = get("fav").trim() === "1";
     const grouping = get("grouping").trim();
-    const folderName = grouping === "" ? null : grouping.split("\\").join("/");
+    const folderPath = grouping
+      .split("\\")
+      .filter((segment) => segment !== "")
+      .join("/");
+    const folderName = folderPath === "" ? null : folderPath;
+    if (folderName !== null && folderName.length > 500) {
+      errors.push({ line, reason: "field_too_long" });
+      return;
+    }
     const name = get("name").trim() || hostOf(url) || opts.untitledName;
 
     const candidate =
@@ -105,6 +117,9 @@ export function parseLastPassCsv(
 
 /** Plaintext CSV in LastPass's 8-column layout; a login keeps only its first URI. */
 export function toLastPassCsv(snapshot: ExportSnapshot): string {
+  // parseLastPassCsv decodes HTML entities, so encode them to keep values byte-exact.
+  const enc = (value: string) =>
+    value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const folderNames = new Map(snapshot.folders.map((f) => [f.id, f.name]));
   const rows = snapshot.items.map(({ folderId, payload }) => {
     const grouping = folderId ? (folderNames.get(folderId) ?? "").split("/").join("\\") : "";
@@ -126,7 +141,10 @@ export function toLastPassCsv(snapshot: ExportSnapshot): string {
     };
   });
   return Papa.unparse(
-    { fields: [...LASTPASS_COLUMNS], data: rows.map((r) => LASTPASS_COLUMNS.map((c) => r[c])) },
+    {
+      fields: [...LASTPASS_COLUMNS],
+      data: rows.map((r) => LASTPASS_COLUMNS.map((c) => enc(r[c]))),
+    },
     { newline: "\r\n" },
   );
 }

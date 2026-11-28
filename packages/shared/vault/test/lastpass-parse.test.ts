@@ -131,4 +131,31 @@ describe("parseLastPassCsv", () => {
       { line: 2, reason: "field_too_long" },
     ]);
   });
+
+  test("an unterminated quote throws instead of swallowing later rows", () => {
+    const text =
+      "url,username,password,totp,extra,name,grouping,fav\n" +
+      "https://a.test,u,p,,,A,,0\n" +
+      'https://b.test,u,"oops start,,,B,,0\n' +
+      "https://c.test,u,p,,,C,,0\n";
+    expect(() => parseLastPassCsv(text, opts)).toThrow(ImportFormatError);
+  });
+
+  test("normalises backslash folders, drops empty segments and rejects a too-long folder", () => {
+    const head = "url,username,password,totp,extra,name,grouping,fav\n";
+    const ok = parseLastPassCsv(`${head}https://x.test,u,p,,,X,A\\B,0\n`, opts);
+    expect(ok.entries[0]?.folderName).toBe("A/B");
+    const long = parseLastPassCsv(`${head}https://x.test,u,p,,,X,${"f".repeat(501)},0\n`, opts);
+    expect(long.entries).toEqual([]);
+    expect(long.errors).toEqual([{ line: 2, reason: "field_too_long" }]);
+  });
+
+  test("a bare http:// or https:// URL is the LastPass placeholder for no URL", () => {
+    const head = "url,username,password,totp,extra,name,grouping,fav\n";
+    const parsed = parseLastPassCsv(`${head}http://,u,p,,,X,,0\nhttps://,u,p,,,Y,,0\n`, opts);
+    expect(parsed.errors).toEqual([]);
+    for (const e of parsed.entries) {
+      expect(e.payload.type === "login" && e.payload.login.uris).toEqual([]);
+    }
+  });
 });

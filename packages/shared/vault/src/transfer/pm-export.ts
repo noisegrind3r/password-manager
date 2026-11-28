@@ -1,4 +1,4 @@
-import { DEFAULT_KDF_PARAMS, KdfParams, MAX_BATCH_ITEMS } from "@pm/api";
+import { DEFAULT_KDF_PARAMS, KdfParams } from "@pm/api";
 import {
   CryptoError,
   decryptBlob,
@@ -35,12 +35,10 @@ const Envelope = z.object({
 });
 
 const Snapshot = z.object({
-  folders: z
-    .array(z.object({ id: z.string().min(1).max(100), name: z.string().min(1).max(500) }))
-    .max(MAX_BATCH_ITEMS),
-  items: z
-    .array(z.object({ folderId: z.string().min(1).max(100).nullable(), payload: ItemPayload }))
-    .max(MAX_BATCH_ITEMS),
+  folders: z.array(z.object({ id: z.string().min(1).max(100), name: z.string().min(1).max(500) })),
+  items: z.array(
+    z.object({ folderId: z.string().min(1).max(100).nullable(), payload: ItemPayload }),
+  ),
 });
 
 export function sealPmExport(snapshot: ExportSnapshot, password: string): string {

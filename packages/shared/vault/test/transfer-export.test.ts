@@ -117,6 +117,24 @@ describe("toLastPassCsv", () => {
   });
 });
 
+describe("toLastPassCsv entities", () => {
+  test("values containing HTML-like text survive a round trip exactly", () => {
+    const payload: ItemPayload = {
+      schemaVersion: 1,
+      type: "login",
+      name: "A &amp; <b>",
+      favorite: false,
+      notes: "&nbsp; &lt;div&gt;",
+      login: { password: "p&amp;ss<x>", uris: [] },
+      passwordHistory: [],
+    };
+    const csv = toLastPassCsv({ folders: [], items: [{ folderId: null, payload }] });
+    const parsed = parseLastPassCsv(csv, { defaultUriMatch: "domain", untitledName: "x" });
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.entries[0]?.payload).toEqual(payload);
+  });
+});
+
 describe("toPlainJson", () => {
   test("keeps everything, including password history and all URIs", () => {
     const json = JSON.parse(toPlainJson(snapshot, "2026-11-28T10:00:00.000Z"));
