@@ -3,6 +3,10 @@
 Self-hosted zero-knowledge менеджер паролей. Архитектура описана в
 `docs/superpowers/specs/2026-11-27-password-manager-design.md`.
 
+## Возможности
+
+- Импорт из LastPass (CSV), зашифрованный экспорт `pm-export` и открытый экспорт CSV/JSON — раздел «Импорт и экспорт» веб-хранилища
+
 ## Структура
 
 | Путь | Что это |

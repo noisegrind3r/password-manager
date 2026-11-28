@@ -2,15 +2,7 @@ import { Button, Dialog } from "@pm/ui";
 import { useState } from "react";
 import { t } from "../../i18n/t";
 import { appClipboard } from "../../lib/clipboard";
-
-function download(codes: string[]) {
-  const url = URL.createObjectURL(new Blob([`${codes.join("\n")}\n`], { type: "text/plain" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "recovery-codes.txt";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-}
+import { downloadText } from "../transfer/download";
 
 /** Shown once. The codes live only in the caller's state until the dialog is closed. */
 export function RecoveryCodesDialog({
@@ -30,6 +22,10 @@ export function RecoveryCodesDialog({
     } catch {
       setCopied(false);
     }
+  }
+
+  function saveCodes() {
+    if (codes) downloadText(codes.join("\n") + "\n", "recovery-codes.txt", "text/plain");
   }
 
   const close = () => {
@@ -59,7 +55,7 @@ export function RecoveryCodesDialog({
           </span>
         ) : null}
         <Button onClick={() => void copy()}>{t("security.recovery.copy")}</Button>
-        <Button onClick={() => codes && download(codes)}>{t("security.recovery.download")}</Button>
+        <Button onClick={saveCodes}>{t("security.recovery.download")}</Button>
         <Button variant="primary" onClick={close}>
           {t("common.done")}
         </Button>
