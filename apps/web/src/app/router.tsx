@@ -4,6 +4,12 @@ import { LoginPage } from "../features/auth/LoginPage";
 import { RegisterPage } from "../features/auth/RegisterPage";
 import { TwoFactorPage } from "../features/auth/TwoFactorPage";
 import { UnlockPage } from "../features/auth/UnlockPage";
+import { AccountSettings } from "../features/settings/AccountSettings";
+import { DevicesSettings } from "../features/settings/DevicesSettings";
+import { EventsSettings } from "../features/settings/EventsSettings";
+import { ReauthProvider } from "../features/settings/reauth";
+import { SecuritySettings } from "../features/settings/SecuritySettings";
+import { SettingsLayout } from "../features/settings/SettingsLayout";
 import { VaultPage } from "../features/vault/VaultPage";
 import { t } from "../i18n/t";
 import { AccountProvider } from "../vault/use-account";
@@ -45,7 +51,9 @@ export function createRouter() {
             {
               element: (
                 <AccountProvider>
-                  <AppShell />
+                  <ReauthProvider>
+                    <AppShell />
+                  </ReauthProvider>
                 </AccountProvider>
               ),
               children: [
@@ -54,7 +62,18 @@ export function createRouter() {
                 { path: "/vault/folder/:folderId", element: <VaultPage view="folder" /> },
                 { path: "/vault/trash", element: <VaultPage view="trash" /> },
                 { path: "/audit", element: <AuditPage /> },
-                { path: "/settings/*", element: <Placeholder title={t("settings.title")} /> },
+                {
+                  path: "/settings",
+                  element: <SettingsLayout />,
+                  children: [
+                    { index: true, element: <Navigate to="account" replace /> },
+                    { path: "account", element: <AccountSettings /> },
+                    { path: "security", element: <SecuritySettings /> },
+                    { path: "devices", element: <DevicesSettings /> },
+                    { path: "events", element: <EventsSettings /> },
+                    { path: "*", element: <Navigate to="account" replace /> },
+                  ],
+                },
                 {
                   element: <RequireAdmin />,
                   children: [
