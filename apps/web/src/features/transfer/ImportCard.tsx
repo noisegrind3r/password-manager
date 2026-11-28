@@ -41,6 +41,7 @@ export function ImportCard() {
   const reads = useRef(0);
 
   if (snapshot.state !== "unlocked") return null;
+  const defaultUriMatch = snapshot.settings.defaultUriMatch;
   const liveFolders = snapshot.folders.flatMap((folder) =>
     folder.deletedAt === null && folder.name !== null ? [{ id: folder.id, name: folder.name }] : [],
   );
@@ -69,7 +70,6 @@ export function ImportCard() {
 
   async function onFile(event: ChangeEvent<HTMLInputElement>) {
     const input = event.target;
-    const defaultUriMatch = snapshot.settings.defaultUriMatch;
     const file = input.files?.[0];
     input.value = "";
     reset();
