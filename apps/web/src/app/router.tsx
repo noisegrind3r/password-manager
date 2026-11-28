@@ -15,6 +15,7 @@ import { ReauthProvider } from "../features/settings/reauth";
 import { SecuritySettings } from "../features/settings/SecuritySettings";
 import { SettingsLayout } from "../features/settings/SettingsLayout";
 import { SetupTwoFactorPage } from "../features/settings/SetupTwoFactorPage";
+import { TransferPage } from "../features/transfer/TransferPage";
 import { VaultPage } from "../features/vault/VaultPage";
 import { AccountProvider } from "../vault/use-account";
 import { AppShell } from "./AppShell";
@@ -68,6 +69,7 @@ export function createRouter() {
                 { path: "/vault/folder/:folderId", element: <VaultPage view="folder" /> },
                 { path: "/vault/trash", element: <VaultPage view="trash" /> },
                 { path: "/audit", element: <AuditPage /> },
+                { path: "/transfer", element: <TransferPage /> },
                 {
                   path: "/settings",
                   element: <SettingsLayout />,

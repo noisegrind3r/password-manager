@@ -83,6 +83,9 @@ export function Sidebar() {
       <NavLink to="/audit" className={`${LINK} mt-3`}>
         {t("nav.audit")}
       </NavLink>
+      <NavLink to="/transfer" className={LINK}>
+        {t("nav.transfer")}
+      </NavLink>
       <NavLink to="/settings" className={LINK}>
         {t("nav.settings")}
       </NavLink>
