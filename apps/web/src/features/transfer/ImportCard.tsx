@@ -69,6 +69,7 @@ export function ImportCard() {
 
   async function onFile(event: ChangeEvent<HTMLInputElement>) {
     const input = event.target;
+    const defaultUriMatch = snapshot.settings.defaultUriMatch;
     const file = input.files?.[0];
     input.value = "";
     reset();
@@ -85,7 +86,7 @@ export function ImportCard() {
       if (ticket === reads.current) setError(errorMessage(caught));
       return;
     }
-    if (ticket !== reads.current || snapshot.state !== "unlocked") return;
+    if (ticket !== reads.current) return;
     if (source === "pmExport") {
       setText(content);
       setStep("password");
@@ -93,7 +94,7 @@ export function ImportCard() {
     }
     try {
       const parsed = parseLastPassCsv(content, {
-        defaultUriMatch: snapshot.settings.defaultUriMatch,
+        defaultUriMatch,
         untitledName: t("transfer.untitled"),
       });
       setPreview(buildPreview(parsed, vault()));
@@ -137,15 +138,20 @@ export function ImportCard() {
   }
 
   async function run(target: ImportPlan, cancelledStep: Step) {
+    const previousError = error;
     setStep("importing");
     setError(null);
     try {
       const created = await reauth(() => store.importEntries(target));
       setDoneCount(created.length);
       setDoneSource(source);
+      setPreview(null);
+      setPlan(null);
+      setText(null);
       setStep("done");
     } catch (caught) {
       if (caught instanceof ReauthCancelledError) {
+        setError(previousError);
         setStep(cancelledStep);
         return;
       }
@@ -241,9 +247,15 @@ export function ImportCard() {
             <p>{t("transfer.import.failed")}</p>
             <p role="alert">{error}</p>
           </Banner>
+          {snapshot.online ? null : (
+            <p role="status" className="text-muted text-sm">
+              {t("transfer.offline")}
+            </p>
+          )}
           <div>
             <Button
               variant="primary"
+              disabled={!snapshot.online}
               onClick={() => {
                 if (plan !== null) void run(plan, "failed");
               }}
@@ -255,7 +267,9 @@ export function ImportCard() {
       ) : null}
       {step === "done" ? (
         <div className="flex flex-col gap-3">
-          <p className="text-sm">{t("transfer.import.done", { count: doneCount })}</p>
+          <p role="status" className="text-sm">
+            {t("transfer.import.done", { count: doneCount })}
+          </p>
           {doneSource === "lastpass" ? (
             <p role="status" className="text-sm">
               {t("transfer.import.deleteCsv")}

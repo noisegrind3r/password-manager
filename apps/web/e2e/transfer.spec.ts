@@ -29,7 +29,7 @@ test("imports a LastPass CSV with a preview, then finds everything as duplicates
   await page.getByLabel("Файл").setInputFiles(LASTPASS_CSV);
   await expect(page.getByText("Найдено дубликатов: 3")).toBeVisible();
   await expect(page.getByRole("radio", { name: "Пропустить дубликаты" })).toBeChecked();
-  // the secure note is not deduplicated, so one record remains importable
+  // with duplicates skipped, two records remain importable: the login without a URL and the note
   await page.getByRole("radio", { name: "Импортировать всё" }).check();
   await expect(page.getByRole("button", { name: "Импортировать" })).toBeEnabled();
 });
