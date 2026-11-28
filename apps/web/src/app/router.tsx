@@ -1,4 +1,8 @@
 import { createBrowserRouter, Navigate } from "react-router";
+import { AdminInvites } from "../features/admin/AdminInvites";
+import { AdminLayout } from "../features/admin/AdminLayout";
+import { AdminSettings } from "../features/admin/AdminSettings";
+import { AdminUsers } from "../features/admin/AdminUsers";
 import { AuditPage } from "../features/audit/AuditPage";
 import { LoginPage } from "../features/auth/LoginPage";
 import { RegisterPage } from "../features/auth/RegisterPage";
@@ -10,8 +14,8 @@ import { EventsSettings } from "../features/settings/EventsSettings";
 import { ReauthProvider } from "../features/settings/reauth";
 import { SecuritySettings } from "../features/settings/SecuritySettings";
 import { SettingsLayout } from "../features/settings/SettingsLayout";
+import { SetupTwoFactorPage } from "../features/settings/SetupTwoFactorPage";
 import { VaultPage } from "../features/vault/VaultPage";
-import { t } from "../i18n/t";
 import { AccountProvider } from "../vault/use-account";
 import { AppShell } from "./AppShell";
 import {
@@ -21,7 +25,6 @@ import {
   RequireSignedOut,
   RequireUnlocked,
 } from "./guards";
-import { Placeholder } from "./Placeholder";
 import { RootLayout } from "./RootLayout";
 
 export function createRouter() {
@@ -43,7 +46,10 @@ export function createRouter() {
         },
         {
           element: <RequireLocked />,
-          children: [{ path: "/unlock", element: <UnlockPage /> }],
+          children: [
+            { path: "/unlock", element: <UnlockPage /> },
+            { path: "/setup-2fa", element: <SetupTwoFactorPage /> },
+          ],
         },
         {
           element: <RequireUnlocked />,
@@ -77,7 +83,17 @@ export function createRouter() {
                 {
                   element: <RequireAdmin />,
                   children: [
-                    { path: "/admin/*", element: <Placeholder title={t("admin.title")} /> },
+                    {
+                      path: "/admin",
+                      element: <AdminLayout />,
+                      children: [
+                        { index: true, element: <Navigate to="/admin/users" replace /> },
+                        { path: "users", element: <AdminUsers /> },
+                        { path: "invites", element: <AdminInvites /> },
+                        { path: "settings", element: <AdminSettings /> },
+                        { path: "*", element: <Navigate to="/admin/users" replace /> },
+                      ],
+                    },
                   ],
                 },
               ],

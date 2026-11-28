@@ -1,5 +1,7 @@
+import { ApiError, isApiError } from "@pm/client";
 import { Button, PasswordField } from "@pm/ui";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
+import { useNavigate } from "react-router";
 import { t } from "../../i18n/t";
 import { errorMessage } from "../../lib/errors";
 import { useVault, useVaultStore } from "../../vault/VaultProvider";
@@ -7,11 +9,20 @@ import { AuthLayout } from "./AuthLayout";
 
 export function UnlockPage() {
   const store = useVaultStore();
+  const navigate = useNavigate();
   const snapshot = useVault();
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const reason = snapshot.state === "locked" ? snapshot.reason : undefined;
+
+  // A token revoked meanwhile (account disabled, session ended elsewhere) can never be unlocked:
+  // go straight to sign-in instead of waiting for the first attempt to fail.
+  useEffect(() => {
+    store.api.account().catch((caught: unknown) => {
+      if (isApiError(caught, "session_expired")) void store.signOut();
+    });
+  }, [store]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -22,7 +33,11 @@ export function UnlockPage() {
     try {
       await store.unlock(attempt);
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (caught instanceof ApiError && caught.code === "two_factor_setup_required") {
+        navigate("/setup-2fa");
+      } else {
+        setError(errorMessage(caught));
+      }
     } finally {
       setBusy(false);
     }
