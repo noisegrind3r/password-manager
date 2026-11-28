@@ -390,6 +390,7 @@ export class VaultStore {
         needsSync = true; // created by an earlier attempt of this plan
       }
     }
+    if (this.#session !== session) throw new VaultLockedError();
     const sealed = plan.items.map(({ id, folderId, payload }) => ({
       ...sealItem(session.keys.userKey, session.userId, id, payload),
       folderId,
@@ -401,7 +402,12 @@ export class VaultStore {
       if (this.#session !== session) throw new VaultLockedError();
       const decrypted = items.map((r) => decryptItem(session.keys, session.userId, r));
       for (const item of decrypted) session.items.set(item.id, item);
-      if (needsSync) await this.#sync();
+      if (needsSync) {
+        // The batch is already committed: a failing refresh must not report the import as failed.
+        try {
+          await this.#sync();
+        } catch {}
+      }
       this.#publish();
       return decrypted;
     } catch (error) {

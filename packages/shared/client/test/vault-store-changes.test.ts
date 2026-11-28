@@ -167,6 +167,31 @@ describe("import", () => {
     expect(snap.folders.filter((f) => f.name === "Imported")).toHaveLength(1);
   });
 
+  test("a sync failure after the committed batch does not fail the import", async () => {
+    let failBatch = true;
+    let failSync = false;
+    const flakyFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (failBatch && url.includes("/items/batch")) {
+        failBatch = false;
+        throw new TypeError("offline");
+      }
+      if (failSync && /\/sync(\?|$)/.test(url)) {
+        return new Response(JSON.stringify({ error: "rate_limited" }), {
+          status: 429,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return fetch(input, init);
+    };
+    const a = await signedInClient(env, { fetch: flakyFetch });
+    const plan = planImport(entries(["One"]), [], Date.now());
+    await expect(a.store.importEntries(plan)).rejects.toBeInstanceOf(NetworkError);
+    failSync = true; // the retry hits a folder conflict, commits the batch, then syncs
+    await expect(a.store.importEntries(plan)).resolves.toHaveLength(1);
+    expect(unlocked(a.store).items).toHaveLength(1);
+  });
+
   test("refuses more than the server limit before sending anything", async () => {
     const a = await signedInClient(env);
     const plan = planImport(
