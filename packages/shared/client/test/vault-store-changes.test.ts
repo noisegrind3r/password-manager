@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ConflictError, VaultLockedError } from "../src/index";
+import { ConflictError, NetworkError, planImport, VaultLockedError } from "../src/index";
 import { loginPayload, makeClient, signedInClient, useServer } from "./helpers";
 
 const env = useServer();
@@ -110,23 +110,91 @@ describe("folders", () => {
 });
 
 describe("import", () => {
-  test("imports several items in one batch and refuses more than the server limit", async () => {
+  const entries = (names: string[], folderName: string | null = "Imported") =>
+    names.map((name, i) => ({ payload: loginPayload(name), folderName, line: i + 2 }));
+
+  test("creates missing folders and items in one batch and logs an import event", async () => {
     const a = await signedInClient(env);
-    const imported = await a.store.importItems([
-      { payload: loginPayload("One"), folderId: null },
-      { payload: loginPayload("Two"), folderId: null },
-      {
-        payload: { schemaVersion: 1, type: "note", name: "Three", favorite: false },
-        folderId: null,
-      },
-    ]);
-    expect(imported).toHaveLength(3);
-    expect(unlocked(a.store).items).toHaveLength(3);
-    const tooMany = Array.from({ length: 5001 }, () => ({
-      payload: loginPayload("x"),
-      folderId: null,
-    }));
-    await expect(a.store.importItems(tooMany)).rejects.toBeInstanceOf(RangeError);
+    const plan = planImport(entries(["One", "Two"]), [], Date.now());
+    const imported = await a.store.importEntries(plan);
+    expect(imported).toHaveLength(2);
+    const snap = unlocked(a.store);
+    expect(snap.items).toHaveLength(2);
+    const folder = snap.folders.find((f) => f.name === "Imported");
+    expect(snap.items.every((i) => i.folderId === folder?.id)).toBe(true);
+    const events = await a.api.events();
+    expect(events.filter((e) => e.type === "import")).toHaveLength(1);
+  });
+
+  test("retrying the same plan after a lost batch response creates no duplicates", async () => {
+    let dropNextBatchResponse = true;
+    const lossyFetch: typeof fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (dropNextBatchResponse && url.includes("/items/batch")) {
+        dropNextBatchResponse = false;
+        throw new TypeError("connection reset"); // the server committed; the client never hears
+      }
+      return response;
+    };
+    const a = await signedInClient(env, { fetch: lossyFetch });
+    const plan = planImport(entries(["One", "Two", "Three"]), [], Date.now());
+    await expect(a.store.importEntries(plan)).rejects.toBeInstanceOf(NetworkError);
+    const retried = await a.store.importEntries(plan);
+    expect(retried.map((i) => i.id).sort()).toEqual(plan.items.map((i) => i.id).sort());
+    const snap = unlocked(a.store);
+    expect(snap.items).toHaveLength(3);
+    expect(snap.folders.filter((f) => f.name === "Imported")).toHaveLength(1);
+  });
+
+  test("a failed batch keeps created folders and the same plan succeeds later", async () => {
+    let failNextBatch = true;
+    const flakyFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (failNextBatch && url.includes("/items/batch")) {
+        failNextBatch = false;
+        throw new TypeError("offline"); // nothing reached the server
+      }
+      return fetch(input, init);
+    };
+    const a = await signedInClient(env, { fetch: flakyFetch });
+    const plan = planImport(entries(["One"]), [], Date.now());
+    await expect(a.store.importEntries(plan)).rejects.toBeInstanceOf(NetworkError);
+    expect(unlocked(a.store).folders.filter((f) => f.name === "Imported")).toHaveLength(1);
+    await a.store.importEntries(plan);
+    const snap = unlocked(a.store);
+    expect(snap.items).toHaveLength(1);
+    expect(snap.folders.filter((f) => f.name === "Imported")).toHaveLength(1);
+  });
+
+  test("refuses more than the server limit before sending anything", async () => {
+    const a = await signedInClient(env);
+    const plan = planImport(
+      Array.from({ length: 5001 }, (_, i) => ({
+        payload: loginPayload(`x${i}`),
+        folderName: null,
+        line: i + 2,
+      })),
+      [],
+      Date.now(),
+    );
+    await expect(a.store.importEntries(plan)).rejects.toBeInstanceOf(RangeError);
+  });
+
+  test("exportSnapshot holds live items and folders only", async () => {
+    const a = await signedInClient(env);
+    const folder = await a.store.createFolder("Keep");
+    await a.store.createItem(loginPayload("Live"), folder.id);
+    const trashed = await a.store.createItem(loginPayload("Trashed"));
+    await a.store.trashItem(trashed.id);
+    const gone = await a.store.createFolder("Gone");
+    await a.store.deleteFolder(gone.id);
+    const snapshot = a.store.exportSnapshot();
+    expect(snapshot.items.map((i) => i.payload.name)).toEqual(["Live"]);
+    expect(snapshot.items[0]?.folderId).toBe(folder.id);
+    expect(snapshot.folders).toEqual([{ id: folder.id, name: "Keep" }]);
+    a.store.lock();
+    expect(() => a.store.exportSnapshot()).toThrow(VaultLockedError);
   });
 });
 

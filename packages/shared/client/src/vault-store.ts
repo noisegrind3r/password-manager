@@ -10,7 +10,7 @@ import {
   type UserSettings,
 } from "@pm/api";
 import { type AccountKeys, CryptoError, deriveLoginKeys, unlockAccount, wipe } from "@pm/crypto";
-import { type ItemPayload, sealFolderName, sealItem, uuidv7 } from "@pm/vault";
+import { type ExportSnapshot, type ItemPayload, sealFolderName, sealItem, uuidv7 } from "@pm/vault";
 import type { ApiClient } from "./api-client";
 import type { AuthService, Device, TwoFactorSubmission } from "./auth-service";
 import { type Clock, systemClock } from "./clock";
@@ -25,6 +25,7 @@ import {
   VaultLockedError,
   WrongPasswordError,
 } from "./errors";
+import type { ImportPlan } from "./import-plan";
 import { requestTokens } from "./request-token";
 import type { TokenStore } from "./token-store";
 import {
@@ -347,24 +348,72 @@ export class VaultStore {
     }
   }
 
-  async importItems(
-    entries: { payload: ItemPayload; folderId: string | null }[],
-  ): Promise<VaultItem[]> {
+  /** Live items and folders, decrypted, for an export. Plaintext: never log or store it. */
+  exportSnapshot(): ExportSnapshot {
     const session = this.#requireSession();
-    if (entries.length === 0) return [];
-    if (entries.length > MAX_BATCH_ITEMS) {
+    const folders = [...session.folders.values()].flatMap((f) =>
+      f.deletedAt === null && f.name !== null ? [{ id: f.id, name: f.name }] : [],
+    );
+    const items = [...session.items.values()].flatMap((item) =>
+      item.deletedAt === null && item.status === "ok"
+        ? [{ folderId: item.folderId, payload: item.payload }]
+        : [],
+    );
+    return { folders, items };
+  }
+
+  /**
+   * Creates the plan's folders, then all items in one batch. Safe to call again with the SAME
+   * plan after any failure: ids the server already has count as done.
+   */
+  async importEntries(plan: ImportPlan): Promise<VaultItem[]> {
+    const session = this.#requireSession();
+    if (plan.items.length === 0) return [];
+    if (plan.items.length > MAX_BATCH_ITEMS) {
       throw new RangeError(`at most ${MAX_BATCH_ITEMS} items can be imported at once`);
     }
-    const sealed = entries.map(({ payload, folderId }) => {
-      const id = uuidv7(this.#clock.now());
-      return { ...sealItem(session.keys.userKey, session.userId, id, payload), folderId };
-    });
-    const { items } = await this.#call(session, () => this.api.batchCreateItems(sealed));
-    if (this.#session !== session) throw new VaultLockedError();
-    const decrypted = items.map((r) => decryptItem(session.keys, session.userId, r));
-    for (const item of decrypted) session.items.set(item.id, item);
-    this.#publish();
-    return decrypted;
+    let needsSync = false;
+    for (const folder of plan.folders) {
+      const encryptedName = sealFolderName(
+        session.keys.userKey,
+        session.userId,
+        folder.id,
+        folder.name,
+      );
+      try {
+        const record = await this.#call(session, () =>
+          this.api.createFolder({ id: folder.id, encryptedName }),
+        );
+        this.#applyFolder(session, record);
+      } catch (error) {
+        if (!isApiError(error, "conflict")) throw error;
+        needsSync = true; // created by an earlier attempt of this plan
+      }
+    }
+    const sealed = plan.items.map(({ id, folderId, payload }) => ({
+      ...sealItem(session.keys.userKey, session.userId, id, payload),
+      folderId,
+    }));
+    try {
+      const { items } = await this.#call(session, () =>
+        this.api.batchCreateItems(sealed, { import: true }),
+      );
+      if (this.#session !== session) throw new VaultLockedError();
+      const decrypted = items.map((r) => decryptItem(session.keys, session.userId, r));
+      for (const item of decrypted) session.items.set(item.id, item);
+      if (needsSync) await this.#sync();
+      this.#publish();
+      return decrypted;
+    } catch (error) {
+      if (!isApiError(error, "conflict")) throw error;
+      // An earlier attempt of this plan may have been committed without us hearing back.
+      await this.#sync();
+      if (this.#session !== session) throw new VaultLockedError();
+      const found = plan.items.map((i) => session.items.get(i.id));
+      if (found.some((item) => item === undefined)) throw error;
+      this.#publish();
+      return found as VaultItem[];
+    }
   }
 
   async resolveConflict(
