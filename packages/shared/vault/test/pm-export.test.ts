@@ -94,6 +94,35 @@ describe("pm-export", () => {
     expect(Date.now() - started).toBeLessThan(200);
   });
 
+  test("rejects KDF parameters above the export ceiling without running Argon2", () => {
+    const envelope = JSON.parse(sealed);
+    const started = Date.now();
+    for (const params of [
+      { m: 262_145, t: 3, p: 1 },
+      { m: 65536, t: 11, p: 1 },
+    ]) {
+      const text = JSON.stringify({ ...envelope, kdf: { ...envelope.kdf, params } });
+      expect(() => openPmExport(text, PASSWORD)).toThrow(ImportFormatError);
+    }
+    expect(Date.now() - started).toBeLessThan(200);
+  });
+
+  test("sealing twice gives a different salt and data", () => {
+    const a = JSON.parse(sealed);
+    const b = JSON.parse(sealPmExport(snapshot, PASSWORD));
+    expect(a.kdf.salt).not.toBe(b.kdf.salt);
+    expect(a.data).not.toBe(b.data);
+  });
+
+  test("an altered in-bounds kdf.params gives ExportPasswordError", () => {
+    const envelope = JSON.parse(sealed);
+    const text = JSON.stringify({
+      ...envelope,
+      kdf: { ...envelope.kdf, params: { m: 65536, t: 4, p: 1 } },
+    });
+    expect(() => openPmExport(text, PASSWORD)).toThrow(ExportPasswordError);
+  });
+
   test("rejects non-JSON and a payload that breaks the item schema", () => {
     expect(() => openPmExport("not json", PASSWORD)).toThrow(ImportFormatError);
     const bad: ExportSnapshot = {

@@ -1,4 +1,4 @@
-import { DEFAULT_KDF_PARAMS, KdfParams } from "@pm/api";
+import { DEFAULT_KDF_PARAMS, KdfParams, MAX_BATCH_ITEMS } from "@pm/api";
 import {
   CryptoError,
   decryptBlob,
@@ -23,18 +23,24 @@ import {
 
 const AAD = "pm-export:v1";
 
+// Tighter ceiling than the account KDF: a file from an untrusted source must not be able to pin
+// the tab with huge Argon2 work. We always seal with DEFAULT_KDF_PARAMS (m 65536, t 3): 4x headroom.
+const ExportKdfParams = KdfParams.refine((p) => p.m <= 262_144 && p.t <= 10);
+
 const Envelope = z.object({
   format: z.literal("pm-export"),
   version: z.literal(1),
-  kdf: z.object({ salt: z.string().min(1), params: KdfParams }),
+  kdf: z.object({ salt: z.string().min(1).max(32), params: ExportKdfParams }),
   data: z.string().min(1),
 });
 
 const Snapshot = z.object({
-  folders: z.array(z.object({ id: z.string().min(1).max(100), name: z.string().min(1).max(500) })),
-  items: z.array(
-    z.object({ folderId: z.string().min(1).max(100).nullable(), payload: ItemPayload }),
-  ),
+  folders: z
+    .array(z.object({ id: z.string().min(1).max(100), name: z.string().min(1).max(500) }))
+    .max(MAX_BATCH_ITEMS),
+  items: z
+    .array(z.object({ folderId: z.string().min(1).max(100).nullable(), payload: ItemPayload }))
+    .max(MAX_BATCH_ITEMS),
 });
 
 export function sealPmExport(snapshot: ExportSnapshot, password: string): string {
@@ -42,7 +48,9 @@ export function sealPmExport(snapshot: ExportSnapshot, password: string): string
   const key = deriveMasterKey(password, salt, DEFAULT_KDF_PARAMS);
   try {
     const body = JSON.stringify({ folders: snapshot.folders, items: snapshot.items });
-    const data = encryptBlob(key, utf8Encode(body), AAD);
+    const bodyBytes = utf8Encode(body);
+    const data = encryptBlob(key, bodyBytes, AAD);
+    wipe(bodyBytes);
     return JSON.stringify(
       {
         format: "pm-export",
@@ -75,10 +83,18 @@ export function openPmExport(text: string, password: string): ExportSnapshot {
   }
   if (salt.length !== SALT_BYTES) throw new ImportFormatError();
 
-  const key = deriveMasterKey(password, salt, envelope.data.kdf.params);
+  let key: Uint8Array;
+  try {
+    key = deriveMasterKey(password, salt, envelope.data.kdf.params);
+  } catch (error) {
+    if (error instanceof CryptoError) throw new ImportFormatError();
+    throw error;
+  }
   let plaintext: string;
   try {
-    plaintext = utf8Decode(decryptBlob(key, envelope.data.data, AAD));
+    const bytes = decryptBlob(key, envelope.data.data, AAD);
+    plaintext = utf8Decode(bytes);
+    wipe(bytes);
   } catch (error) {
     if (error instanceof CryptoError) throw new ExportPasswordError();
     throw error;
