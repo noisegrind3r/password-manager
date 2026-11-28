@@ -3,6 +3,7 @@ import { Banner, Button, Spinner } from "@pm/ui";
 import { type AuditResult, auditVault } from "@pm/vault";
 import { useEffect, useMemo, useState } from "react";
 import { t } from "../../i18n/t";
+import { errorMessage } from "../../lib/errors";
 import { useVault } from "../../vault/VaultProvider";
 import { type AuditEntry, AuditSection } from "./AuditSection";
 import { useLeakCheck } from "./use-leak-check";
@@ -13,11 +14,13 @@ export function AuditPage() {
   const snapshot = useVault();
   const items = snapshot.state === "unlocked" ? snapshot.items : NO_ITEMS;
   const [result, setResult] = useState<AuditResult | null>(null);
+  const [auditError, setAuditError] = useState<string | null>(null);
   const leak = useLeakCheck(items);
 
   useEffect(() => {
     let active = true;
     setResult(null);
+    setAuditError(null);
     const input = items.flatMap((item) =>
       item.status === "ok"
         ? [
@@ -30,9 +33,14 @@ export function AuditPage() {
           ]
         : [],
     );
-    auditVault(input, Date.now()).then((next) => {
-      if (active) setResult(next);
-    });
+    auditVault(input, Date.now()).then(
+      (next) => {
+        if (active) setResult(next);
+      },
+      (caught: unknown) => {
+        if (active) setAuditError(errorMessage(caught));
+      },
+    );
     return () => {
       active = false;
     };
@@ -55,7 +63,9 @@ export function AuditPage() {
   return (
     <div className="flex flex-col gap-6 p-6">
       <h1 className="font-semibold text-2xl">{t("audit.title")}</h1>
-      {result === null ? (
+      {auditError !== null ? (
+        <Banner tone="error">{auditError}</Banner>
+      ) : result === null ? (
         <p className="flex items-center gap-2 text-muted text-sm" role="status">
           <Spinner />
           {t("audit.running")}

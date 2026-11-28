@@ -20,7 +20,8 @@ export function AuditSection({
       {entries.length === 0 ? (
         <p className="text-muted text-sm">{t("audit.none")}</p>
       ) : (
-        <ul className="flex flex-col gap-1">
+        // biome-ignore lint/a11y/noRedundantRoles: Tailwind preflight removes list semantics in Safari/VoiceOver
+        <ul role="list" className="flex flex-col gap-1">
           {entries.map((entry) => (
             <li key={entry.id}>
               <Link

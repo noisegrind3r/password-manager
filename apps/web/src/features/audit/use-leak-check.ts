@@ -17,11 +17,14 @@ export function useLeakCheck(items: readonly VaultItem[]) {
   const [state, setState] = useState<LeakState>(IDLE);
   const run = useRef(0);
 
+  // Unmount and any change of items cancel the loop and drop stale results.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: items is the invalidation trigger
   useEffect(() => {
     return () => {
       run.current += 1;
+      setState(IDLE);
     };
-  }, []);
+  }, [items]);
 
   const start = useCallback(async () => {
     const byPassword = new Map<string, string[]>();
