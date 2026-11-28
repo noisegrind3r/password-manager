@@ -1,10 +1,11 @@
 import type { AddressInfo } from "node:net";
 import type { Role } from "@pm/api";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { buildApp } from "./app";
 import { createDb } from "./db/client";
 import { runMigrations } from "./db/migrate";
+import { instanceSettings } from "./db/schema";
 import { createInvite } from "./invites";
 
 /** Test-only helpers for other packages (client tests, Playwright). Never imported by main.ts. */
@@ -29,6 +30,8 @@ export type TestServer = {
   /** url + "/api/v1" */
   baseUrl: string;
   createInvite: (role?: Role) => Promise<string>;
+  /** Puts the instance settings back to their defaults (invite-only registration, 2FA optional). */
+  resetInstanceSettings: () => Promise<void>;
   close: () => Promise<void>;
 };
 
@@ -76,6 +79,12 @@ export async function startTestServer(options: {
     createInvite: async (role = "user") =>
       (await createInvite(db, { role, email: null, createdBy: null, expiresInHours: 24 }, now()))
         .token,
+    resetInstanceSettings: async () => {
+      await db
+        .update(instanceSettings)
+        .set({ registrationMode: "invite", require2fa: false })
+        .where(eq(instanceSettings.id, 1));
+    },
     close: async () => {
       await app.close();
       await close();

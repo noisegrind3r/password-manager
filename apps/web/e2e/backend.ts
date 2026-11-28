@@ -36,6 +36,13 @@ const control = createServer((req, res) => {
       .catch(() => res.writeHead(500).end());
     return;
   }
+  if (req.method === "POST" && url.pathname === "/reset-instance-settings") {
+    server
+      .resetInstanceSettings()
+      .then(() => res.writeHead(204).end())
+      .catch(() => res.writeHead(500).end());
+    return;
+  }
   res.writeHead(404).end();
 });
 control.listen(CONTROL_PORT, "127.0.0.1");

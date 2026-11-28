@@ -48,6 +48,14 @@ export async function invite(role: "user" | "admin" = "user"): Promise<string> {
   return ((await response.json()) as { token: string }).token;
 }
 
+/** Puts the instance settings back to their defaults, whatever a test left behind. */
+export async function resetInstanceSettings(): Promise<void> {
+  const response = await fetch(`http://127.0.0.1:${CONTROL_PORT}/reset-instance-settings`, {
+    method: "POST",
+  });
+  if (!response.ok) throw new Error(`reset failed: ${response.status}`);
+}
+
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 function base32Decode(text: string): Buffer {

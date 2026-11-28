@@ -1,6 +1,14 @@
 import type { Browser, Page } from "@playwright/test";
 import { registerUser, signIn } from "./auth-helpers";
-import { expect, guardContext, PASSWORD, test, totpCode, uniqueEmail } from "./helpers";
+import {
+  expect,
+  guardContext,
+  PASSWORD,
+  resetInstanceSettings,
+  test,
+  totpCode,
+  uniqueEmail,
+} from "./helpers";
 
 async function newGuardedPage(browser: Browser): Promise<{ page: Page; errors: string[] }> {
   const context = await browser.newContext();
@@ -53,48 +61,51 @@ test("admin invites a user and disables them", async ({ page: admin, browser }) 
   expect(user.errors).toEqual([]);
 });
 
-test("required 2FA sends a new user to set it up before the vault opens", async ({
-  page: admin,
-  browser,
-}) => {
-  await registerUser(admin, { role: "admin" });
-  // The admin needs a second factor too: the same server gate guards the admin endpoints.
-  await admin.getByRole("link", { name: "Настройки" }).click();
-  await admin.getByRole("link", { name: "Безопасность" }).click();
-  await admin.getByRole("button", { name: "Подключить" }).click();
-  const adminSecret = (await admin.getByTestId("totp-secret").textContent())?.trim() ?? "";
-  await admin.getByLabel("Код из приложения").fill(totpCode(adminSecret));
-  await admin.getByRole("button", { name: "Подтвердить" }).click();
-  await admin
-    .getByRole("dialog", { name: "Коды восстановления" })
-    .getByRole("button", { name: "Готово" })
-    .click();
+test.describe("forced 2FA", () => {
+  // the instance setting is shared by every later test
+  test.afterEach(async () => {
+    await resetInstanceSettings();
+  });
 
-  const link = await createInviteLink(admin);
-  await admin.getByRole("link", { name: "Настройки инстанса" }).click();
-  const required = admin.getByRole("switch", { name: "Требовать 2FA" });
-  await required.click();
-  await expect(required).toBeChecked();
-
-  try {
-    const user = await newGuardedPage(browser);
-    await registerFromLink(user.page, link, uniqueEmail("forced"));
-    await expect(user.page).toHaveURL(/\/setup-2fa$/);
-    await user.page.getByRole("button", { name: "Подключить" }).click();
-    const secret = (await user.page.getByTestId("totp-secret").textContent())?.trim() ?? "";
-    await user.page.getByLabel("Код из приложения").fill(totpCode(secret));
-    await user.page.getByRole("button", { name: "Подтвердить" }).click();
-    await user.page
+  test("required 2FA sends a new user to set it up before the vault opens", async ({
+    page: admin,
+    browser,
+  }) => {
+    await registerUser(admin, { role: "admin" });
+    // The admin needs a second factor too: the same server gate guards the admin endpoints.
+    await admin.getByRole("link", { name: "Настройки" }).click();
+    await admin.getByRole("link", { name: "Безопасность" }).click();
+    await admin.getByRole("button", { name: "Подключить" }).click();
+    const adminSecret = (await admin.getByTestId("totp-secret").textContent())?.trim() ?? "";
+    await admin.getByLabel("Код из приложения").fill(totpCode(adminSecret));
+    await admin.getByRole("button", { name: "Подтвердить" }).click();
+    await admin
       .getByRole("dialog", { name: "Коды восстановления" })
       .getByRole("button", { name: "Готово" })
       .click();
-    await user.page.getByLabel("Мастер-пароль").fill(PASSWORD);
-    await user.page.getByRole("button", { name: "Открыть хранилище" }).click();
-    await expect(user.page).toHaveURL(/\/vault/);
-    expect(user.errors).toEqual([]);
-  } finally {
-    // the instance setting is shared by every later test
+
+    const link = await createInviteLink(admin);
+    await admin.getByRole("link", { name: "Настройки инстанса" }).click();
+    const required = admin.getByRole("switch", { name: "Требовать 2FA" });
     await required.click();
-    await expect(required).not.toBeChecked();
-  }
+    await expect(required).toBeChecked();
+
+    {
+      const user = await newGuardedPage(browser);
+      await registerFromLink(user.page, link, uniqueEmail("forced"));
+      await expect(user.page).toHaveURL(/\/setup-2fa$/);
+      await user.page.getByRole("button", { name: "Подключить" }).click();
+      const secret = (await user.page.getByTestId("totp-secret").textContent())?.trim() ?? "";
+      await user.page.getByLabel("Код из приложения").fill(totpCode(secret));
+      await user.page.getByRole("button", { name: "Подтвердить" }).click();
+      await user.page
+        .getByRole("dialog", { name: "Коды восстановления" })
+        .getByRole("button", { name: "Готово" })
+        .click();
+      await user.page.getByLabel("Мастер-пароль").fill(PASSWORD);
+      await user.page.getByRole("button", { name: "Открыть хранилище" }).click();
+      await expect(user.page).toHaveURL(/\/vault/);
+      expect(user.errors).toEqual([]);
+    }
+  });
 });
