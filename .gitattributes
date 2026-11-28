@@ -1,1 +1,2 @@
 * text=auto eol=lf
+packages/shared/vault/test/fixtures/lastpass.csv -text
