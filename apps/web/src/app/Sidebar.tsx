@@ -50,7 +50,7 @@ export function Sidebar() {
         </Button>
       </div>
       {/* biome-ignore lint/a11y/noRedundantRoles: Tailwind preflight removes list semantics in Safari/VoiceOver */}
-      <ul role="list" className="flex flex-col gap-1">
+      <ul role="list" aria-label={t("folders.title")} className="flex flex-col gap-1">
         {folders.map((folder) => (
           <li key={folder.id} className="flex items-center gap-1">
             <NavLink

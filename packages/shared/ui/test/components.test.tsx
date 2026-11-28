@@ -126,6 +126,22 @@ describe("Dialog", () => {
     expect(screen.getByRole("dialog", { name: "Удалить?" })).toHaveProperty("open", true);
   });
 
+  test("ConfirmDialog disables the confirm button when confirmDisabled", () => {
+    const onConfirm = vi.fn();
+    render(
+      <ConfirmDialog
+        open
+        onOpenChange={() => {}}
+        title="Удалить?"
+        confirmLabel="Удалить"
+        cancelLabel="Отмена"
+        confirmDisabled
+        onConfirm={onConfirm}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Удалить" })).toHaveProperty("disabled", true);
+  });
+
   test("ConfirmDialog ignores close requests while the confirm is running", async () => {
     const user = userEvent.setup();
     const onOpenChange = vi.fn();

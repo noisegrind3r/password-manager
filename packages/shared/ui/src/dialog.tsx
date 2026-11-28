@@ -81,6 +81,7 @@ export type ConfirmDialogProps = Omit<DialogProps, "children"> & {
   confirmLabel: string;
   cancelLabel: string;
   danger?: boolean;
+  confirmDisabled?: boolean;
   /** Reports its own errors; a thrown error keeps the dialog open. */
   onConfirm: () => Promise<void> | void;
 };
@@ -89,6 +90,7 @@ export function ConfirmDialog({
   confirmLabel,
   cancelLabel,
   danger,
+  confirmDisabled,
   onConfirm,
   ...dialog
 }: ConfirmDialogProps) {
@@ -112,6 +114,7 @@ export function ConfirmDialog({
         <Button
           variant={danger ? "danger" : "primary"}
           loading={busy}
+          disabled={confirmDisabled}
           onClick={async () => {
             setBusyBoth(true);
             try {

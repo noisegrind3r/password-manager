@@ -4,7 +4,7 @@ import { type FormEvent, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { t } from "../../i18n/t";
 import { errorMessage } from "../../lib/errors";
-import { useVaultStore } from "../../vault/VaultProvider";
+import { useVault, useVaultStore } from "../../vault/VaultProvider";
 
 export type FolderDialogState =
   | { kind: "create" }
@@ -17,10 +17,12 @@ export const folderLabel = (folder: VaultFolder) => folder.name ?? t("folders.un
 function NameForm({
   initial,
   submitLabel,
+  online,
   onSubmit,
   onCancel,
 }: {
   initial: string;
+  online: boolean;
   submitLabel: string;
   onSubmit: (name: string) => Promise<void>;
   onCancel: () => void;
@@ -67,7 +69,7 @@ function NameForm({
         <Button onClick={onCancel} disabled={busy}>
           {t("common.cancel")}
         </Button>
-        <Button type="submit" variant="primary" loading={busy}>
+        <Button type="submit" variant="primary" loading={busy} disabled={!online}>
           {submitLabel}
         </Button>
       </div>
@@ -87,11 +89,14 @@ export function FolderDialogs({
   const toast = useToast();
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const snapshot = useVault();
+  const online = snapshot.state === "unlocked" && snapshot.online;
 
   if (state?.kind === "create") {
     return (
       <Dialog open onOpenChange={(open) => !open && onClose()} title={t("folders.new")}>
         <NameForm
+          online={online}
           initial=""
           submitLabel={t("folders.create")}
           onCancel={onClose}
@@ -109,6 +114,7 @@ export function FolderDialogs({
     return (
       <Dialog open onOpenChange={(open) => !open && onClose()} title={t("folders.renameTitle")}>
         <NameForm
+          online={online}
           initial={folder.name ?? ""}
           submitLabel={t("common.save")}
           onCancel={onClose}
@@ -135,6 +141,7 @@ export function FolderDialogs({
       <ConfirmDialog
         open
         danger
+        confirmDisabled={!online}
         onOpenChange={(open) => !open && onClose()}
         title={t("folders.deleteTitle", { name: folderLabel(folder) })}
         description={t("folders.deleteText")}

@@ -3,7 +3,7 @@ import { Button, Dialog } from "@pm/ui";
 import { useState } from "react";
 import { t } from "../../i18n/t";
 import { errorMessage } from "../../lib/errors";
-import { useVaultStore } from "../../vault/VaultProvider";
+import { useVault, useVaultStore } from "../../vault/VaultProvider";
 
 type Summary = { name: string; login?: string };
 
@@ -36,6 +36,8 @@ export function ConflictDialog({
   onDismiss: () => void;
 }) {
   const store = useVaultStore();
+  const snapshot = useVault();
+  const online = snapshot.state === "unlocked" && snapshot.online;
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const { conflict } = error;
@@ -84,10 +86,10 @@ export function ConflictDialog({
           </p>
         ) : null}
         <div className="flex gap-2">
-          <Button variant="primary" disabled={busy} onClick={() => void resolve("mine")}>
+          <Button variant="primary" disabled={busy || !online} onClick={() => void resolve("mine")}>
             {t("conflict.keepMine")}
           </Button>
-          <Button disabled={busy} onClick={() => void resolve("theirs")}>
+          <Button disabled={busy || !online} onClick={() => void resolve("theirs")}>
             {t("conflict.takeTheirs")}
           </Button>
         </div>

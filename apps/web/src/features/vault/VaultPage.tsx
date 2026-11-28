@@ -1,7 +1,7 @@
 import type { ConflictError } from "@pm/client";
 import { ConfirmDialog, useToast } from "@pm/ui";
 import { ArrowLeft } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { t } from "../../i18n/t";
 import { errorMessage } from "../../lib/errors";
@@ -47,8 +47,20 @@ export function VaultPage({ view }: { view: VaultView }) {
   const editorBroken = editing && selectedId !== null && !editable;
   const selectedMissing = selected === undefined;
 
-  // The item under edit was purged, trashed or became unreadable during a sync.
+  const unlocked = snapshot.state === "unlocked";
+  const wasEditable = useRef(false);
+  // The item under edit was purged, trashed or became unreadable during a sync. The toast fires
+  // only on that transition; a stale link just drops `edit` silently.
   useEffect(() => {
+    if (!unlocked) return;
+    if (!editing) {
+      wasEditable.current = false;
+      return;
+    }
+    if (editable) {
+      wasEditable.current = true;
+      return;
+    }
     if (!editorBroken) return;
     navigate(
       {
@@ -57,8 +69,28 @@ export function VaultPage({ view }: { view: VaultView }) {
       },
       { replace: true },
     );
-    toast(t("vault.changedElsewhere"));
-  }, [editorBroken, selectedMissing, selectedId, pathname, navigate, toast]);
+    if (wasEditable.current) toast(t("vault.changedElsewhere"));
+    wasEditable.current = false;
+  }, [
+    unlocked,
+    editing,
+    editable,
+    editorBroken,
+    selectedMissing,
+    selectedId,
+    pathname,
+    navigate,
+    toast,
+  ]);
+
+  // The viewed folder was deleted on another device.
+  const folderGone =
+    unlocked &&
+    view === "folder" &&
+    !snapshot.folders.some((folder) => folder.id === folderId && folder.deletedAt === null);
+  useEffect(() => {
+    if (folderGone) navigate("/vault", { replace: true });
+  }, [folderGone, navigate]);
 
   if (snapshot.state !== "unlocked") return null;
 
@@ -175,6 +207,7 @@ export function VaultPage({ view }: { view: VaultView }) {
         <ConfirmDialog
           open
           danger
+          confirmDisabled={!online}
           onOpenChange={(open) => !open && setPurgeId(null)}
           title={t("item.purgeTitle")}
           description={t("item.purgeText")}
