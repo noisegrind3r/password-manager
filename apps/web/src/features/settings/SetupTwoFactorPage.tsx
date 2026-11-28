@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { t } from "../../i18n/t";
 import { errorMessage } from "../../lib/errors";
+import { probeLockedSession } from "../../vault/dead-session";
 import { useVaultStore } from "../../vault/VaultProvider";
 import { AuthLayout } from "../auth/AuthLayout";
 import { RecoveryCodesDialog } from "./RecoveryCodesDialog";
@@ -36,21 +37,23 @@ export function SetupTwoFactorPage() {
         if (current) setEmail(account.email);
       })
       .catch((caught: unknown) => {
-        if (current) setError(errorMessage(caught));
+        if (!current) return;
+        if (isApiError(caught, "session_expired")) probeLockedSession(store, () => current);
+        else setError(errorMessage(caught));
       });
     return () => {
       current = false;
     };
   }, [store]);
 
-  async function run(action: Action) {
+  async function run(action: Action, retryWith: Action = action) {
     setBusy(true);
     setError(null);
     try {
       await action();
       setReauthFor(null);
     } catch (caught) {
-      if (isApiError(caught, "reauth_required")) setReauthFor(() => action);
+      if (isApiError(caught, "reauth_required")) setReauthFor(() => retryWith);
       else setError(errorMessage(caught));
     } finally {
       setBusy(false);
@@ -82,7 +85,7 @@ export function SetupTwoFactorPage() {
       const result = await store.auth.reauth(email, attempt);
       if (result.status !== "ok") throw new Error("unexpected second factor challenge");
       await action();
-    });
+    }, action); // a repeated reauth_required keeps the original action: this closure holds the password
   }
 
   function submitUnlock(event: FormEvent) {
@@ -126,6 +129,7 @@ export function SetupTwoFactorPage() {
   } else if (reauthFor) {
     body = (
       <form onSubmit={submitReauth} className="flex flex-col gap-4">
+        <p className="text-sm">{t("setup2fa.reauthHint")}</p>
         {passwordField}
         {errorLine}
         <div className="flex gap-2">

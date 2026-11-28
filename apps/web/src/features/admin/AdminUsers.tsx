@@ -54,7 +54,9 @@ export function AdminUsers() {
         kind === "disable" ? store.api.disableUser(user.id) : store.api.deleteUser(user.id),
       );
     } catch (caught) {
-      if (!(caught instanceof ReauthCancelledError)) setDialogError(adminErrorMessage(caught));
+      if (mounted.current && !(caught instanceof ReauthCancelledError)) {
+        setDialogError(adminErrorMessage(caught));
+      }
       throw caught; // keeps the dialog open
     }
     await load();

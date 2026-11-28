@@ -1,9 +1,10 @@
-import { ApiError, isApiError } from "@pm/client";
+import { ApiError } from "@pm/client";
 import { Button, PasswordField } from "@pm/ui";
 import { type FormEvent, useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { t } from "../../i18n/t";
 import { errorMessage } from "../../lib/errors";
+import { probeLockedSession } from "../../vault/dead-session";
 import { useVault, useVaultStore } from "../../vault/VaultProvider";
 import { AuthLayout } from "./AuthLayout";
 
@@ -19,9 +20,11 @@ export function UnlockPage() {
   // A token revoked meanwhile (account disabled, session ended elsewhere) can never be unlocked:
   // go straight to sign-in instead of waiting for the first attempt to fail.
   useEffect(() => {
-    store.api.account().catch((caught: unknown) => {
-      if (isApiError(caught, "session_expired")) void store.signOut();
-    });
+    let mounted = true;
+    probeLockedSession(store, () => mounted);
+    return () => {
+      mounted = false;
+    };
   }, [store]);
 
   async function submit(event: FormEvent) {

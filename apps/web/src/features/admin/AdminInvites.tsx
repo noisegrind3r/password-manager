@@ -18,6 +18,13 @@ function InviteForm({ onCreated }: { onCreated: (invite: CreatedInvite) => Promi
   const [hours, setHours] = useState(DEFAULT_HOURS);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const amount = Number(hours);
   const hoursValid = Number.isInteger(amount) && amount >= 1 && amount <= 720;
 
@@ -38,9 +45,11 @@ function InviteForm({ onCreated }: { onCreated: (invite: CreatedInvite) => Promi
       setEmail("");
       await onCreated(created);
     } catch (caught) {
-      if (!(caught instanceof ReauthCancelledError)) setError(adminErrorMessage(caught));
+      if (mounted.current && !(caught instanceof ReauthCancelledError)) {
+        setError(adminErrorMessage(caught));
+      }
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
@@ -118,7 +127,7 @@ export function AdminInvites() {
   const store = useVaultStore();
   const [invites, setInvites] = useState<InviteInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [link, setLink] = useState<string | null>(null);
+  const [link, setLink] = useState<{ id: string; url: string } | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const mounted = useRef(true);
 
@@ -146,7 +155,10 @@ export function AdminInvites() {
 
   async function created(invite: CreatedInvite) {
     if (mounted.current) {
-      setLink(`${window.location.origin}/register?invite=${invite.token}`);
+      setLink({
+        id: invite.id,
+        url: `${window.location.origin}/register?invite=${invite.token}`,
+      });
     }
     await load();
   }
@@ -156,6 +168,7 @@ export function AdminInvites() {
     setError(null);
     try {
       await store.api.deleteInvite(id);
+      if (mounted.current) setLink((shown) => (shown?.id === id ? null : shown));
       await load();
     } catch (caught) {
       if (mounted.current) setError(adminErrorMessage(caught));
@@ -171,7 +184,7 @@ export function AdminInvites() {
           {t("admin.invites")}
         </h2>
         <InviteForm onCreated={created} />
-        {link ? <CreatedLink link={link} /> : null}
+        {link ? <CreatedLink link={link.url} /> : null}
       </section>
       <section className="flex flex-col gap-4" aria-labelledby="admin-invite-list">
         <h2 id="admin-invite-list" className="font-medium text-lg">
