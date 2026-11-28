@@ -3,6 +3,7 @@ import { LoginPage } from "../features/auth/LoginPage";
 import { RegisterPage } from "../features/auth/RegisterPage";
 import { TwoFactorPage } from "../features/auth/TwoFactorPage";
 import { UnlockPage } from "../features/auth/UnlockPage";
+import { VaultPage } from "../features/vault/VaultPage";
 import { t } from "../i18n/t";
 import { AccountProvider } from "../vault/use-account";
 import { AppShell } from "./AppShell";
@@ -47,13 +48,10 @@ export function createRouter() {
                 </AccountProvider>
               ),
               children: [
-                { path: "/vault", element: <Placeholder title={t("vault.title")} /> },
-                { path: "/vault/favorites", element: <Placeholder title={t("nav.favorites")} /> },
-                {
-                  path: "/vault/folder/:folderId",
-                  element: <Placeholder title={t("vault.title")} />,
-                },
-                { path: "/vault/trash", element: <Placeholder title={t("nav.trash")} /> },
+                { path: "/vault", element: <VaultPage view="all" /> },
+                { path: "/vault/favorites", element: <VaultPage view="favorites" /> },
+                { path: "/vault/folder/:folderId", element: <VaultPage view="folder" /> },
+                { path: "/vault/trash", element: <VaultPage view="trash" /> },
                 { path: "/audit", element: <Placeholder title={t("audit.title")} /> },
                 { path: "/settings/*", element: <Placeholder title={t("settings.title")} /> },
                 {
