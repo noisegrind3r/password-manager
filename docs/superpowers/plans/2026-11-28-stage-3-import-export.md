@@ -263,7 +263,7 @@ import { writeFileSync } from "node:fs";
 const rows = [
   "url,username,password,totp,extra,name,grouping,fav",
   'https://mail.example.com/login,alice,p@ss&amp;word,,"line one\r\nline two",Mail,Work\\Email,1',
-  "http://sn,,,,NoteType:Server\r\nHostname:db1,DB notes,Work,0",
+  'http://sn,,,,"NoteType:Server\r\nHostname:db1",DB notes,Work,0',
   "https://bank.example.org/,bob,s3cret,JBSWY3DPEHPK3PXP,,,,0",
   ",carol,nourl,,,,,0",
   'https://shop.example.com,dave,"a,b ""quoted""",,,Shop &lt;EU&gt;,Shared-Family,0',
