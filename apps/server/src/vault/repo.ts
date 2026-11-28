@@ -1,7 +1,8 @@
 import type { FolderRecord, ItemRecord, ItemType, SyncResponse } from "@pm/api";
 import { and, eq, gt, inArray, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { type FolderRow, folders, type ItemRow, items, users } from "../db/schema";
+import { type FolderRow, folders, type ItemRow, items, securityEvents, users } from "../db/schema";
+import type { RequestMeta } from "../events";
 import { type AppError, errors } from "../http/errors";
 
 export type ItemInput = {
@@ -111,7 +112,7 @@ export class VaultRepo {
     );
   }
 
-  createItems(inputs: NewItem[]): Promise<ItemRecord[]> {
+  createItems(inputs: NewItem[], importMeta?: RequestMeta): Promise<ItemRecord[]> {
     if (new Set(inputs.map((i) => i.id)).size !== inputs.length) {
       throw errors.validation("Duplicate item ids in request");
     }
@@ -138,6 +139,15 @@ export class VaultRepo {
         .returning();
       if (rows.length !== inputs.length)
         throw errors.conflict("An item with this id already exists");
+      if (importMeta) {
+        await tx.insert(securityEvents).values({
+          userId: this.userId,
+          type: "import",
+          ip: importMeta.ip,
+          userAgent: importMeta.userAgent,
+          createdAt: now,
+        });
+      }
       return rows.map(toItemRecord);
     });
   }

@@ -176,8 +176,12 @@ export function createApiClient(options: ApiClientOptions) {
     sync: (since?: number) =>
       request<SyncResponse>("GET", since === undefined ? "/sync" : `/sync?since=${since}`),
     createItem: (body: CreateItemRequest) => request<ItemRecord>("POST", "/items", { body }),
-    batchCreateItems: (items: CreateItemRequest[]) =>
-      request<BatchCreateItemsResponse>("POST", "/items/batch", { body: { items } }),
+    batchCreateItems: (items: CreateItemRequest[], opts: { import?: boolean } = {}) =>
+      request<BatchCreateItemsResponse>(
+        "POST",
+        opts.import ? "/items/batch?import=true" : "/items/batch",
+        { body: { items } },
+      ),
     updateItem: (itemId: string, revision: number, body: UpdateItemRequest) =>
       request<ItemRecord>("PUT", `/items/${id(itemId)}`, {
         body,

@@ -21,6 +21,8 @@ export const BatchCreateItemsRequest = z.object({
   items: z.array(CreateItemRequest).min(1).max(MAX_BATCH_ITEMS),
 });
 
+export const BatchCreateItemsQuery = z.object({ import: z.stringbool().optional() });
+
 export const CreateFolderRequest = z.object({ id: Id, encryptedName: base64Blob(4096) });
 export const UpdateFolderRequest = z.object({ encryptedName: base64Blob(4096) });
 

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import { instanceSettings } from "../src/db/schema";
-import { randomBase64, registerAndLogin, type TestUser, useTestApp } from "./helpers";
+import { MINUTE, randomBase64, registerAndLogin, type TestUser, useTestApp } from "./helpers";
 
 const t = useTestApp();
 const call = (
@@ -229,6 +229,25 @@ describe("concurrency and limits", () => {
 });
 
 describe("batch", () => {
+  test("an import batch needs recent re-authentication and logs one import event", async () => {
+    const stale = await registerAndLogin(t);
+    t.clock.advance(6 * MINUTE); // past the window opened by login
+    const denied = await call("POST", "/items/batch?import=true", stale, { items: [newItem()] });
+    expect(denied.statusCode).toBe(403);
+    expect(denied.json().code).toBe("reauth_required");
+
+    const user = await registerAndLogin(t); // fresh login: inside the window
+    const ok = await call("POST", "/items/batch?import=true", user, {
+      items: [newItem(), newItem()],
+    });
+    expect(ok.statusCode).toBe(201);
+    const plain = await call("POST", "/items/batch", user, { items: [newItem()] });
+    expect(plain.statusCode).toBe(201);
+
+    const events = (await call("GET", "/account/events", user)).json() as { type: string }[];
+    expect(events.filter((e) => e.type === "import")).toHaveLength(1);
+  });
+
   test("creates many items in one revision and is all-or-nothing", async () => {
     const user = await registerAndLogin(t);
     const items = [newItem(), newItem(), newItem({ type: "note" })];

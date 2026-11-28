@@ -1,4 +1,5 @@
 import {
+  BatchCreateItemsQuery,
   BatchCreateItemsRequest,
   type BatchCreateItemsResponse,
   CreateFolderRequest,
@@ -11,8 +12,9 @@ import {
   UpdateItemRequest,
 } from "@pm/api";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { getAuth } from "../auth/sessions";
+import { assertRecentReauth, getAuth } from "../auth/sessions";
 import type { Ctx } from "../context";
+import { requestMeta } from "../events";
 import { parse } from "../http/validate";
 import { VaultRepo } from "./repo";
 
@@ -37,8 +39,11 @@ export function vaultRoutes(app: FastifyInstance, ctx: Ctx): void {
   });
 
   app.post("/items/batch", { bodyLimit: 20 * 1024 * 1024 }, async (req, reply) => {
+    const { import: isImport } = parse(BatchCreateItemsQuery, req.query);
+    if (isImport) assertRecentReauth(req, ctx.now());
     const { items } = parse(BatchCreateItemsRequest, req.body);
-    const response: BatchCreateItemsResponse = { items: await repo(req).createItems(items) };
+    const created = await repo(req).createItems(items, isImport ? requestMeta(req) : undefined);
+    const response: BatchCreateItemsResponse = { items: created };
     return reply.status(201).send(response);
   });
 
