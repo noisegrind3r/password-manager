@@ -9,6 +9,8 @@ export type DialogProps = {
   description?: string;
   children?: ReactNode;
   className?: string;
+  /** While true a close request is refused and the native dialog is kept (or put back) open. */
+  closeBlocked?: boolean;
 };
 
 /**
@@ -23,11 +25,14 @@ export function Dialog({
   description,
   children,
   className,
+  closeBlocked,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
   const openRef = useRef(open);
+  const blockedRef = useRef(closeBlocked);
+  blockedRef.current = closeBlocked;
   useEffect(() => {
     openRef.current = open;
     const dialog = ref.current;
@@ -41,11 +46,20 @@ export function Dialog({
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       onClose={() => {
+        // a native close (e.g. a double Escape through the close watcher) while blocked
+        if (openRef.current && blockedRef.current) {
+          if (!ref.current?.open) ref.current?.showModal();
+          return;
+        }
         // a close we caused through the prop is already reported by the parent
         if (openRef.current) onOpenChange(false);
       }}
       onCancel={(event) => {
         event.preventDefault();
+        if (blockedRef.current) {
+          if (!ref.current?.open) ref.current?.showModal();
+          return;
+        }
         onOpenChange(false);
       }}
       onKeyDown={(event) => {
@@ -106,7 +120,7 @@ export function ConfirmDialog({
     dialog.onOpenChange(next);
   };
   return (
-    <Dialog {...dialog} onOpenChange={onOpenChange}>
+    <Dialog {...dialog} onOpenChange={onOpenChange} closeBlocked={busy}>
       <div className="flex justify-end gap-2">
         <Button onClick={() => onOpenChange(false)} disabled={busy}>
           {cancelLabel}

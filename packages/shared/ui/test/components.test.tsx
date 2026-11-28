@@ -126,6 +126,29 @@ describe("Dialog", () => {
     expect(screen.getByRole("dialog", { name: "Удалить?" })).toHaveProperty("open", true);
   });
 
+  test("ConfirmDialog stays open when the native dialog is closed while busy", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    let finish: () => void = () => {};
+    render(
+      <ConfirmDialog
+        open
+        onOpenChange={onOpenChange}
+        title="Вопрос"
+        confirmLabel="Да"
+        cancelLabel="Отмена"
+        onConfirm={() => new Promise<void>((resolve) => (finish = resolve))}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Да" }));
+    const dialog = document.querySelector("dialog");
+    dialog?.close();
+    await waitFor(() => expect(dialog?.open).toBe(true));
+    expect(onOpenChange).not.toHaveBeenCalled();
+    finish();
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
   test("ConfirmDialog disables the confirm button when confirmDisabled", () => {
     const onConfirm = vi.fn();
     render(

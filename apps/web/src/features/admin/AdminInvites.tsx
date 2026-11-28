@@ -39,9 +39,7 @@ function InviteForm({ onCreated }: { onCreated: (invite: CreatedInvite) => Promi
         role,
         expiresInHours: amount,
       };
-      const create = () => store.api.createInvite(body);
-      // only an admin-role invite needs a fresh authentication; the server decides
-      const created = role === "admin" ? await reauth(create) : await create();
+      const created = await reauth(() => store.api.createInvite(body));
       setEmail("");
       await onCreated(created);
     } catch (caught) {

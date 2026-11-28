@@ -1,5 +1,5 @@
 import type { WebauthnCredentialInfo } from "@pm/api";
-import { Button, TextField } from "@pm/ui";
+import { Button, ConfirmDialog, TextField } from "@pm/ui";
 import { startRegistration } from "@simplewebauthn/browser";
 import { type FormEvent, useState } from "react";
 import { t } from "../../i18n/t";
@@ -24,6 +24,7 @@ export function KeysSection({
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState<WebauthnCredentialInfo | null>(null);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -92,7 +93,7 @@ export function KeysSection({
                 size="sm"
                 disabled={busy}
                 aria-label={t("security.keys.delete", { name: key.name })}
-                onClick={() => void remove(key)}
+                onClick={() => setRemoving(key)}
               >
                 {t("common.delete")}
               </Button>
@@ -100,6 +101,17 @@ export function KeysSection({
           ))}
         </ul>
       )}
+      <ConfirmDialog
+        open={removing !== null}
+        onOpenChange={(next) => {
+          if (!next) setRemoving(null);
+        }}
+        title={t("security.keys.deleteTitle", { label: removing?.name ?? "" })}
+        confirmLabel={t("common.delete")}
+        cancelLabel={t("common.cancel")}
+        danger
+        onConfirm={() => (removing ? remove(removing) : undefined)}
+      />
       <form onSubmit={add} className="flex flex-col gap-4">
         <TextField
           label={t("security.keys.name")}

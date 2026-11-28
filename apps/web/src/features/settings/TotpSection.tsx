@@ -1,4 +1,4 @@
-import { Button, TextField } from "@pm/ui";
+import { Button, ConfirmDialog, TextField } from "@pm/ui";
 import QRCode from "qrcode";
 import { type FormEvent, useState } from "react";
 import { t } from "../../i18n/t";
@@ -24,6 +24,7 @@ export function TotpSection({
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmingDisable, setConfirmingDisable] = useState(false);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -73,9 +74,19 @@ export function TotpSection({
       {enabled ? (
         <div className="flex items-center gap-4">
           <p>{t("security.totp.on")}</p>
-          <Button variant="danger" loading={busy} onClick={() => void disable()}>
+          <Button variant="danger" loading={busy} onClick={() => setConfirmingDisable(true)}>
             {t("security.totp.disable")}
           </Button>
+          <ConfirmDialog
+            open={confirmingDisable}
+            onOpenChange={setConfirmingDisable}
+            title={t("security.totp.disableTitle")}
+            description={t("security.totp.disableText")}
+            confirmLabel={t("security.totp.disable")}
+            cancelLabel={t("common.cancel")}
+            danger
+            onConfirm={disable}
+          />
         </div>
       ) : setup ? (
         <form onSubmit={confirm} className="flex flex-col gap-4">

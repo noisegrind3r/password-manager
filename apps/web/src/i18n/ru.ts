@@ -109,6 +109,14 @@ export const ru = {
   "security.recovery": "Коды восстановления",
   "security.recovery.remaining": "Осталось кодов: {n}",
   "security.recovery.regenerate": "Перевыпустить коды",
+  "security.recovery.regenerateTitle": "Перевыпустить коды восстановления?",
+  "security.recovery.regenerateText": "Старые коды перестанут работать.",
+  "security.totp.disableTitle": "Отключить приложение-аутентификатор?",
+  "security.totp.disableText": "Вход будет защищён только оставшимися способами.",
+  "security.keys.deleteTitle": "Удалить ключ «{label}»?",
+  "security.retry": "Повторить",
+  "boot.cryptoFailed":
+    "Не удалось загрузить криптографию. Обновите страницу или используйте другой браузер.",
   "security.recovery.text":
     "Сохраните коды. Каждый код можно использовать один раз. Больше они не будут показаны.",
   "security.recovery.copy": "Скопировать",

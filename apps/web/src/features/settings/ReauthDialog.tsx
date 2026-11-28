@@ -26,11 +26,11 @@ function PasswordStep({
   async function submit(event: FormEvent) {
     event.preventDefault();
     const attempt = password;
+    setPassword("");
     setBusy(true);
     setError(null);
     try {
       const result = await store.reauth(attempt);
-      setPassword("");
       if (result.status === "ok") onSuccess();
       else
         onChallenge({
