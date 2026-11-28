@@ -120,10 +120,10 @@
 }
 ```
 
-- `sealPmExport(snapshot, password) → string`. Создаётся случайная соль, ключ получается как `Argon2id(password, salt, params)` с параметрами по умолчанию для мастер-пароля из `@pm/crypto`. Payload — это JSON `{ folders, items }` в той же форме, что `pm-plain`, без `exportedAt`. AAD — байты строки `pm-export:v1`. Конкретные функции KDF и AEAD берутся из `@pm/crypto`, новой криптографии не вводится.
+- `sealPmExport(snapshot, password) → string`. Создаётся случайная соль, ключ получается как `Argon2id(password, salt, params)` с параметрами `DEFAULT_KDF_PARAMS` из `@pm/api`. Payload — это JSON `{ folders, items }` в той же форме, что `pm-plain`, без `exportedAt`. AAD — байты строки `pm-export:v1`. Конкретные функции KDF и AEAD берутся из `@pm/crypto`, новой криптографии не вводится.
 - `openPmExport(text, password) → ExportSnapshot`:
   1. JSON и Zod-проверка обёртки. Неверная обёртка бросает `ImportFormatError`.
-  2. Проверка KDF-параметров до запуска Argon2. Допустимо `m ∈ [19456, 1048576]` КиБ, `t ∈ [2, 10]`, `p ∈ [1, 4]`. Значения за пределами бросают `ImportFormatError`.
+  2. До запуска Argon2 KDF-параметры проверяются той же схемой `KdfParams` из `@pm/api`, что и для мастер-пароля (`assertKdfParams`). Её границы такие: `m` от 65536 до 1 048 576 КиБ, `t` от 3 до 20, `p = 1`. Слабый файл не пройдёт, а огромное `m` не повесит вкладку. Значения за пределами бросают `ImportFormatError`.
   3. Расшифровка. Ошибка AEAD бросает `ExportPasswordError` с единым сообщением для неверного пароля и повреждённого файла.
   4. Каждая папка проверяется на имя от 1 до 500 символов, каждая запись — схемой `ItemPayload`. При нарушении бросается `ImportFormatError`.
 - При импорте `pm-export` его записи превращаются в `ImportEntry` с `folderName` по `folderId`. Дальше путь тот же, что для CSV: дубликаты, план, batch. Записи получают новые `id` и `itemKey`.
