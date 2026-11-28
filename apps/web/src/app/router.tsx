@@ -1,4 +1,5 @@
 import { createBrowserRouter, Navigate } from "react-router";
+import { AuditPage } from "../features/audit/AuditPage";
 import { LoginPage } from "../features/auth/LoginPage";
 import { RegisterPage } from "../features/auth/RegisterPage";
 import { TwoFactorPage } from "../features/auth/TwoFactorPage";
@@ -52,7 +53,7 @@ export function createRouter() {
                 { path: "/vault/favorites", element: <VaultPage view="favorites" /> },
                 { path: "/vault/folder/:folderId", element: <VaultPage view="folder" /> },
                 { path: "/vault/trash", element: <VaultPage view="trash" /> },
-                { path: "/audit", element: <Placeholder title={t("audit.title")} /> },
+                { path: "/audit", element: <AuditPage /> },
                 { path: "/settings/*", element: <Placeholder title={t("settings.title")} /> },
                 {
                   element: <RequireAdmin />,
