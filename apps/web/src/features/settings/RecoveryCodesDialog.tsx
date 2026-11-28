@@ -25,7 +25,7 @@ export function RecoveryCodesDialog({
   }
 
   function saveCodes() {
-    if (codes) downloadText(codes.join("\n") + "\n", "recovery-codes.txt", "text/plain");
+    if (codes) downloadText(`${codes.join("\n")}\n`, "recovery-codes.txt", "text/plain");
   }
 
   const close = () => {

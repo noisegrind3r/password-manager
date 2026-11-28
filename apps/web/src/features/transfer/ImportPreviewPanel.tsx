@@ -4,6 +4,8 @@ import { t } from "../../i18n/t";
 import { REASON_MESSAGES } from "./import-messages";
 import { type ImportPreview, selectEntries } from "./import-preview";
 
+const MAX_SHOWN_ERRORS = 100;
+
 export function ImportPreviewPanel({
   preview,
   skipDuplicates,
@@ -40,7 +42,7 @@ export function ImportPreviewPanel({
           <h3 className="font-medium text-sm">{t("transfer.import.errors")}</h3>
           {/* biome-ignore lint/a11y/noRedundantRoles: Tailwind preflight removes list semantics in Safari/VoiceOver */}
           <ul role="list" aria-label={t("transfer.import.errors")} className="text-danger text-sm">
-            {preview.errors.map((error) => (
+            {preview.errors.slice(0, MAX_SHOWN_ERRORS).map((error) => (
               <li key={error.line}>
                 {t("transfer.import.errorLine", {
                   line: error.line,
@@ -49,6 +51,11 @@ export function ImportPreviewPanel({
               </li>
             ))}
           </ul>
+          {preview.errors.length > MAX_SHOWN_ERRORS ? (
+            <p className="text-danger text-sm">
+              {t("transfer.import.moreErrors", { count: preview.errors.length - MAX_SHOWN_ERRORS })}
+            </p>
+          ) : null}
         </div>
       ) : null}
       {preview.duplicates.size > 0 ? (

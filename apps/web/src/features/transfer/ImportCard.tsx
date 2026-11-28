@@ -14,10 +14,8 @@ import { errorMessage } from "../../lib/errors";
 import { useVault, useVaultStore } from "../../vault/VaultProvider";
 import { ReauthCancelledError, useReauth } from "../settings/reauth";
 import { ImportPreviewPanel } from "./ImportPreviewPanel";
+import { MAX_IMPORT_FILE_BYTES } from "./import-limits";
 import { buildPreview, type ImportPreview, selectEntries } from "./import-preview";
-
-/** Larger files are rejected before they are read: a hostile file must never reach a parser. */
-export const MAX_IMPORT_FILE_BYTES = 20 * 1024 * 1024;
 
 type Source = "lastpass" | "pmExport";
 type Step = "choose" | "password" | "preview" | "importing" | "failed" | "done";
@@ -81,9 +79,11 @@ export function ImportCard() {
     const ticket = reads.current;
     let content: string;
     try {
-      content = await file.text();
+      content = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
     } catch (caught) {
-      if (ticket === reads.current) setError(errorMessage(caught));
+      if (ticket === reads.current) {
+        setError(caught instanceof TypeError ? t("transfer.import.notUtf8") : errorMessage(caught));
+      }
       return;
     }
     if (ticket !== reads.current) return;
@@ -238,7 +238,7 @@ export function ImportCard() {
       {step === "importing" ? (
         <p role="status" className="flex items-center gap-2 text-muted text-sm">
           <Spinner />
-          {t("transfer.import.submit")}
+          {t("transfer.import.importing")}
         </p>
       ) : null}
       {step === "failed" ? (

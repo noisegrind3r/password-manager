@@ -85,6 +85,10 @@ export const ru = {
   "transfer.import.skipDuplicates": "Пропустить дубликаты",
   "transfer.import.importAll": "Импортировать всё",
   "transfer.import.submit": "Импортировать",
+  "transfer.import.importing": "Импортируем…",
+  "transfer.import.moreErrors": "И ещё строк с ошибками: {count}",
+  "transfer.import.notUtf8":
+    "Файл не в кодировке UTF-8. Сохраните экспорт заново в UTF-8 и повторите",
   "transfer.import.nothing": "Нечего импортировать",
   "transfer.import.tooMany": "В файле больше 5000 записей — импорт за один раз невозможен",
   "transfer.import.unrecognized":
@@ -111,8 +115,10 @@ export const ru = {
   "transfer.export.plain.format": "Формат",
   "transfer.export.plain.confirmTitle": "Скачать файл без шифрования?",
   "transfer.export.plain.confirmText":
-    "Файл будет содержать все пароли в открытом виде. Храните его в безопасном месте и удалите после использования.",
+    "Файл будет содержать все пароли в открытом виде. Храните его в безопасном месте и удалите после использования. Не открывайте его в Excel и других табличных редакторах. В CSV сохраняются только первый URL записи, без истории паролей и настроек сопоставления.",
   "transfer.export.plain.confirm": "Скачать",
+  "transfer.export.tooLarge":
+    "Файл больше 20 МБ — импортировать его в менеджер целиком не получится. Храните его как резервную копию.",
   "transfer.export.done": "Файл экспорта сохранён",
   "transfer.offline": "Нужно подключение к серверу",
   "transfer.untitled": "Без названия",

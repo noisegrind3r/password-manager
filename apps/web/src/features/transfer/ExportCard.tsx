@@ -1,12 +1,13 @@
 import { Button, ConfirmDialog, PasswordField, SelectField, useToast } from "@pm/ui";
 import { openPmExport, sealPmExport, toLastPassCsv, toPlainJson } from "@pm/vault";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n/t";
 import { errorMessage } from "../../lib/errors";
 import { useVault, useVaultStore } from "../../vault/VaultProvider";
 import { StrengthMeter, useStrength } from "../auth/StrengthMeter";
 import { ReauthCancelledError, useReauth } from "../settings/reauth";
 import { downloadText, exportFileName } from "./download";
+import { MAX_IMPORT_FILE_BYTES } from "./import-limits";
 
 const MIN_LENGTH = 12;
 
@@ -24,6 +25,14 @@ export function ExportCard() {
   const [format, setFormat] = useState<PlainFormat>("csv");
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [plainError, setPlainError] = useState<string | null>(null);
+  const [tooLarge, setTooLarge] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const strength = useStrength(password, [snapshot.state === "unlocked" ? snapshot.email : ""]);
 
   if (snapshot.state !== "unlocked") return null;
@@ -41,11 +50,14 @@ export function ExportCard() {
     if (!canSubmit) return;
     setBusy(true);
     setError(null);
+    setTooLarge(false);
     try {
       await reauth(() => store.api.exportAuth());
+      if (!mounted.current) return;
       const data = store.exportSnapshot();
       // Argon2 blocks the main thread for about a second: let the spinner render first.
       await new Promise((resolve) => setTimeout(resolve, 0));
+      if (!mounted.current) return;
       const text = sealPmExport(data, password);
       let verified = false;
       try {
@@ -56,18 +68,24 @@ export function ExportCard() {
       } catch {
         verified = false;
       }
+      if (!mounted.current) return;
       if (!verified) {
         setError(t("transfer.export.verifyFailed"));
         return;
       }
+      setTooLarge(new Blob([text]).size > MAX_IMPORT_FILE_BYTES);
       downloadText(text, exportFileName("encrypted", new Date()), "application/json");
       toast(t("transfer.export.done"), "success");
     } catch (caught) {
-      if (!(caught instanceof ReauthCancelledError)) setError(errorMessage(caught));
+      if (mounted.current && !(caught instanceof ReauthCancelledError)) {
+        setError(errorMessage(caught));
+      }
     } finally {
-      setPassword("");
-      setRepeat("");
-      setBusy(false);
+      if (mounted.current) {
+        setPassword("");
+        setRepeat("");
+        setBusy(false);
+      }
     }
   }
 
@@ -75,6 +93,7 @@ export function ExportCard() {
     setPlainError(null);
     try {
       await reauth(() => store.api.exportAuth());
+      if (!mounted.current) return;
       const data = store.exportSnapshot();
       const now = new Date();
       if (format === "csv") {
@@ -88,7 +107,9 @@ export function ExportCard() {
       }
       toast(t("transfer.export.done"), "success");
     } catch (caught) {
-      if (!(caught instanceof ReauthCancelledError)) setPlainError(errorMessage(caught));
+      if (mounted.current && !(caught instanceof ReauthCancelledError)) {
+        setPlainError(errorMessage(caught));
+      }
       throw caught; // keeps the dialog open
     }
   }
@@ -131,6 +152,11 @@ export function ExportCard() {
           {error !== null ? (
             <p role="alert" className="text-danger text-sm">
               {error}
+            </p>
+          ) : null}
+          {tooLarge ? (
+            <p role="status" className="text-sm">
+              {t("transfer.export.tooLarge")}
             </p>
           ) : null}
           <div>

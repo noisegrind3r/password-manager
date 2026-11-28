@@ -16,7 +16,9 @@ test("trash: delete, restore and delete forever", async ({ page }) => {
 
   await itemLink(page, "Старый").click();
   await page.getByRole("button", { name: "В корзину" }).click();
+  await expect(itemLink(page, "Старый")).toHaveCount(0);
   await page.getByRole("link", { name: "Корзина" }).click();
+  await expect(page).toHaveURL(/\/vault\/trash/);
   await itemLink(page, "Старый").click();
   await page.getByRole("button", { name: "Удалить навсегда" }).click();
   const dialog = page.getByRole("dialog", { name: "Удалить запись навсегда?" });
@@ -64,6 +66,7 @@ test("favourites view shows only starred items", async ({ page }) => {
   await page.getByRole("button", { name: "Редактировать" }).click();
   await page.getByRole("checkbox", { name: "Избранное" }).check();
   await page.getByRole("button", { name: "Сохранить" }).click();
+  await expect(page.getByRole("button", { name: "Редактировать" })).toBeVisible();
   await page.getByRole("link", { name: "Избранное" }).click();
   await expect(page.getByRole("list", { name: "Записи" }).getByRole("link")).toHaveCount(1);
   await expect(itemLink(page, "Любимая")).toBeVisible();
