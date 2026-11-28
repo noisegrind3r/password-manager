@@ -2,6 +2,7 @@ import Papa from "papaparse";
 import { ItemPayload } from "../payload";
 import { decodeHtmlEntities } from "./html-entities";
 import {
+  type ExportSnapshot,
   type ImportEntry,
   type ImportError,
   type ImportErrorReason,
@@ -49,7 +50,10 @@ export function parseLastPassCsv(
   text: string,
   opts: { defaultUriMatch: "domain" | "host"; untitledName: string },
 ): ImportParseResult {
-  const parsed = Papa.parse<string[]>(text.replace(/^\uFEFF/, ""), { skipEmptyLines: false });
+  const parsed = Papa.parse<string[]>(text.replace(/^\uFEFF/, ""), {
+    skipEmptyLines: false,
+    delimiter: ",",
+  });
   const [header, ...records] = parsed.data;
   if (!header) throw new ImportFormatError();
   const index = new Map(header.map((name, i) => [name.trim().toLowerCase(), i]));
@@ -97,4 +101,32 @@ export function parseLastPassCsv(
     else errors.push({ line, reason: reasonFor(candidate) });
   });
   return { entries, errors };
+}
+
+/** Plaintext CSV in LastPass's 8-column layout; a login keeps only its first URI. */
+export function toLastPassCsv(snapshot: ExportSnapshot): string {
+  const folderNames = new Map(snapshot.folders.map((f) => [f.id, f.name]));
+  const rows = snapshot.items.map(({ folderId, payload }) => {
+    const grouping = folderId ? (folderNames.get(folderId) ?? "").split("/").join("\\") : "";
+    const base = {
+      extra: payload.notes ?? "",
+      name: payload.name,
+      grouping,
+      fav: payload.favorite ? "1" : "0",
+    };
+    if (payload.type === "note") {
+      return { url: SECURE_NOTE_URL, username: "", password: "", totp: "", ...base };
+    }
+    return {
+      url: payload.login.uris[0]?.uri ?? "",
+      username: payload.login.username ?? "",
+      password: payload.login.password ?? "",
+      totp: payload.login.totp ?? "",
+      ...base,
+    };
+  });
+  return Papa.unparse(
+    { fields: [...LASTPASS_COLUMNS], data: rows.map((r) => LASTPASS_COLUMNS.map((c) => r[c])) },
+    { newline: "\r\n" },
+  );
 }

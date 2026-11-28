@@ -105,4 +105,30 @@ describe("parseLastPassCsv", () => {
     const [entry] = parseLastPassCsv(text, { ...opts, defaultUriMatch: "host" }).entries;
     expect(entry?.payload.type === "login" && entry.payload.login.uris[0]?.match).toBe("host");
   });
+
+  test("a small file whose values contain semicolons and tabs still parses as comma-separated", () => {
+    const text =
+      "url,username,password,totp,extra,name,grouping,fav\n" +
+      'https://x.test,u,"p;w\tx",,"a;b\tc",X,,0\n' +
+      'https://y.test,v,"q;1",,"n;\t2",Y,,1\n';
+    const parsed = parseLastPassCsv(text, opts);
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.entries).toHaveLength(2);
+    const first = parsed.entries[0]?.payload;
+    expect(first?.type === "login" && first.login.password).toBe("p;w\tx");
+    expect(first?.notes).toBe("a;b\tc");
+    expect(parsed.entries[1]?.payload.name).toBe("Y");
+  });
+
+  test("maps an over-long notes field and an over-long password to their reasons", () => {
+    const head = "url,username,password,totp,extra,name,grouping,fav\n";
+    const longNotes = `https://x.test,u,pw,,${"n".repeat(10_001)},X,,0\n`;
+    expect(parseLastPassCsv(head + longNotes, opts).errors).toEqual([
+      { line: 2, reason: "notes_too_long" },
+    ]);
+    const longPassword = `https://x.test,u,${"p".repeat(1001)},,,X,,0\n`;
+    expect(parseLastPassCsv(head + longPassword, opts).errors).toEqual([
+      { line: 2, reason: "field_too_long" },
+    ]);
+  });
 });
