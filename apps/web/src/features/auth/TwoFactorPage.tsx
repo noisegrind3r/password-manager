@@ -14,7 +14,16 @@ export function TwoFactorPage() {
 
   async function submit(submission: TwoFactorSubmission) {
     if (!flow) return;
-    await store.completeTwoFactor(flow.challengeToken, submission);
+    try {
+      await store.completeTwoFactor(flow.challengeToken, submission);
+    } catch (caught) {
+      if (!store.isSignInPending()) {
+        // the challenge expired or was superseded: retrying here cannot work
+        setFlow(null);
+        navigate("/login");
+      }
+      throw caught;
+    }
     setFlow(null);
   }
 

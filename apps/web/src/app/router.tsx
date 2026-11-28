@@ -4,6 +4,7 @@ import { RegisterPage } from "../features/auth/RegisterPage";
 import { TwoFactorPage } from "../features/auth/TwoFactorPage";
 import { UnlockPage } from "../features/auth/UnlockPage";
 import { t } from "../i18n/t";
+import { AccountProvider } from "../vault/use-account";
 import { AppShell } from "./AppShell";
 import {
   RequireAdmin,
@@ -40,7 +41,11 @@ export function createRouter() {
           element: <RequireUnlocked />,
           children: [
             {
-              element: <AppShell />,
+              element: (
+                <AccountProvider>
+                  <AppShell />
+                </AccountProvider>
+              ),
               children: [
                 { path: "/vault", element: <Placeholder title={t("vault.title")} /> },
                 { path: "/vault/favorites", element: <Placeholder title={t("nav.favorites")} /> },

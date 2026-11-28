@@ -1,10 +1,12 @@
+import { ApiError } from "@pm/client";
 import { Button, Checkbox, PasswordField, TextField } from "@pm/ui";
 import { hibpCount } from "@pm/vault";
-import { type FormEvent, useState } from "react";
-import { useSearchParams } from "react-router";
+import { type FormEvent, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router";
 import { t } from "../../i18n/t";
 import { webDevice } from "../../lib/device";
 import { errorMessage } from "../../lib/errors";
+import { createLatest } from "../../lib/latest";
 import { useVaultStore } from "../../vault/VaultProvider";
 import { AuthLayout } from "./AuthLayout";
 import { EmergencySheet } from "./EmergencySheet";
@@ -24,7 +26,10 @@ export function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [registered, setRegistered] = useState<string | null>(null);
-  const score = useStrength(password, [email]);
+  const strength = useStrength(password, [email]);
+  const score = strength.score;
+  const navigate = useNavigate();
+  const breachCheck = useRef(createLatest());
 
   if (!invite) {
     return (
@@ -42,7 +47,16 @@ export function RegisterPage() {
           const attempt = password;
           setPassword("");
           setRepeat("");
-          await store.signIn(registered, attempt, webDevice());
+          try {
+            await store.signIn(registered, attempt, webDevice());
+          } catch (caught) {
+            // the password is gone: never retry with it, send the user to a normal sign-in
+            if (caught instanceof ApiError && caught.code === "two_factor_setup_required") {
+              navigate("/setup-2fa");
+            } else {
+              navigate("/login", { state: { email: registered } });
+            }
+          }
         }}
       />
     );
@@ -58,10 +72,12 @@ export function RegisterPage() {
 
   async function checkBreach() {
     if (!password) return;
+    const isCurrent = breachCheck.current.begin();
     try {
-      setBreached((await hibpCount(password)) > 0);
+      const count = await hibpCount(password);
+      if (isCurrent()) setBreached(count > 0);
     } catch {
-      setBreached(false);
+      if (isCurrent()) setBreached(false);
     }
   }
 
@@ -95,16 +111,16 @@ export function RegisterPage() {
           label={t("auth.masterPassword")}
           showLabel={t("common.show")}
           hideLabel={t("common.hide")}
-          autoComplete="new-password"
           required
           value={password}
           onChange={(event) => {
             setPassword(event.target.value);
+            breachCheck.current.begin();
             setBreached(false);
           }}
           onBlur={() => void checkBreach()}
         />
-        <StrengthMeter password={password} userInputs={[email]} />
+        <StrengthMeter score={strength.shown} hasPassword={password !== ""} />
         {breached ? (
           <p role="status" className="text-sm text-warning">
             {t("auth.register.breached")}
@@ -114,7 +130,6 @@ export function RegisterPage() {
           label={t("auth.repeatPassword")}
           showLabel={t("common.show")}
           hideLabel={t("common.hide")}
-          autoComplete="new-password"
           required
           value={repeat}
           error={mismatch ? t("auth.register.mismatch") : null}

@@ -1,7 +1,7 @@
 import { ApiError } from "@pm/client";
 import { Button, Checkbox, PasswordField, TextField } from "@pm/ui";
 import { type FormEvent, useState } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { t } from "../../i18n/t";
 import { webDevice } from "../../lib/device";
 import { errorMessage } from "../../lib/errors";
@@ -14,8 +14,10 @@ export function LoginPage() {
   const store = useVaultStore();
   const { setFlow } = useSignInFlow();
   const navigate = useNavigate();
+  const location = useLocation();
   const [initial] = useState(loadRememberedEmail);
-  const [email, setEmail] = useState(initial.email);
+  const handedOver = (location.state as { email?: unknown } | null)?.email;
+  const [email, setEmail] = useState(typeof handedOver === "string" ? handedOver : initial.email);
   const [remember, setRemember] = useState(initial.remember);
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);

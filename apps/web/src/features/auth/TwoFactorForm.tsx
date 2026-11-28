@@ -2,7 +2,7 @@ import type { TwoFactorMethod } from "@pm/api";
 import type { TwoFactorSubmission } from "@pm/client";
 import { Button, TextField } from "@pm/ui";
 import { startAuthentication } from "@simplewebauthn/browser";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { type MessageKey, t } from "../../i18n/t";
 import { errorMessage } from "../../lib/errors";
 
@@ -31,6 +31,12 @@ export function TwoFactorForm({
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const first = available[0];
+  const offered = available.includes(method);
+
+  useEffect(() => {
+    if (!offered && first !== undefined) setMethod(first);
+  }, [offered, first]);
 
   async function run(build: () => Promise<TwoFactorSubmission>) {
     setBusy(true);
@@ -61,12 +67,8 @@ export function TwoFactorForm({
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-4">
-      <div
-        role="radiogroup"
-        aria-label={t("auth.twoFactor.method")}
-        className="flex flex-col gap-2"
-      >
-        <span className="font-medium text-sm">{t("auth.twoFactor.method")}</span>
+      <fieldset className="flex flex-col gap-2" disabled={busy}>
+        <legend className="mb-1 font-medium text-sm">{t("auth.twoFactor.method")}</legend>
         {available.map((value) => (
           <label key={value} className="flex items-center gap-2 text-sm">
             <input
@@ -82,7 +84,7 @@ export function TwoFactorForm({
             {t(LABELS[value])}
           </label>
         ))}
-      </div>
+      </fieldset>
       {method === "webauthn" ? null : (
         <TextField
           label={t("auth.twoFactor.code")}
