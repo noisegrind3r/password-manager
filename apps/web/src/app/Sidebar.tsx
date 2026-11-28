@@ -1,6 +1,12 @@
-import { Button, Menu, MenuContent, MenuItem, MenuTrigger } from "@pm/ui";
-import { Lock, LogOut, Palette } from "lucide-react";
+import { Button, IconButton, Menu, MenuContent, MenuItem, MenuTrigger } from "@pm/ui";
+import { Lock, LogOut, MoreHorizontal, Palette, Plus } from "lucide-react";
+import { useState } from "react";
 import { NavLink } from "react-router";
+import {
+  type FolderDialogState,
+  FolderDialogs,
+  folderLabel,
+} from "../features/vault/FolderDialogs";
 import { t } from "../i18n/t";
 import { setTheme } from "../lib/theme";
 import { useVault, useVaultStore } from "../vault/VaultProvider";
@@ -11,7 +17,15 @@ const LINK =
 export function Sidebar() {
   const store = useVaultStore();
   const snapshot = useVault();
+  const [dialog, setDialog] = useState<FolderDialogState>(null);
   const admin = snapshot.state === "unlocked" && snapshot.role === "admin";
+  const online = snapshot.state === "unlocked" && snapshot.online;
+  const folders =
+    snapshot.state === "unlocked"
+      ? snapshot.folders
+          .filter((folder) => folder.deletedAt === null)
+          .sort((a, b) => folderLabel(a).localeCompare(folderLabel(b), "ru"))
+      : [];
   return (
     <nav aria-label={t("nav.label")} className="flex h-full flex-col gap-1 p-3">
       <NavLink to="/vault" end className={LINK}>
@@ -23,7 +37,50 @@ export function Sidebar() {
       <NavLink to="/vault/trash" className={LINK}>
         {t("nav.trash")}
       </NavLink>
-      <NavLink to="/audit" className={LINK}>
+      <div className="mt-3 flex items-center justify-between px-3">
+        <h2 className="font-medium text-muted text-xs uppercase">{t("folders.title")}</h2>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={!online}
+          onClick={() => setDialog({ kind: "create" })}
+        >
+          <Plus className="size-4" />
+          {t("folders.new")}
+        </Button>
+      </div>
+      {/* biome-ignore lint/a11y/noRedundantRoles: Tailwind preflight removes list semantics in Safari/VoiceOver */}
+      <ul role="list" className="flex flex-col gap-1">
+        {folders.map((folder) => (
+          <li key={folder.id} className="flex items-center gap-1">
+            <NavLink
+              to={`/vault/folder/${folder.id}`}
+              className={`${LINK} min-w-0 flex-1 truncate`}
+            >
+              {folderLabel(folder)}
+            </NavLink>
+            <Menu>
+              <MenuTrigger asChild>
+                <IconButton
+                  label={t("folders.actions", { name: folderLabel(folder) })}
+                  disabled={!online}
+                >
+                  <MoreHorizontal className="size-4" />
+                </IconButton>
+              </MenuTrigger>
+              <MenuContent>
+                <MenuItem onSelect={() => setDialog({ kind: "rename", folder })}>
+                  {t("folders.rename")}
+                </MenuItem>
+                <MenuItem onSelect={() => setDialog({ kind: "delete", folder })}>
+                  {t("folders.delete")}
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+          </li>
+        ))}
+      </ul>
+      <NavLink to="/audit" className={`${LINK} mt-3`}>
         {t("nav.audit")}
       </NavLink>
       <NavLink to="/settings" className={LINK}>
@@ -67,6 +124,7 @@ export function Sidebar() {
           {t("nav.signOut")}
         </Button>
       </div>
+      <FolderDialogs state={dialog} onClose={() => setDialog(null)} />
     </nav>
   );
 }

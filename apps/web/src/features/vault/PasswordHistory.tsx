@@ -10,12 +10,19 @@ type Entry = { password: string; changedAt: string };
 
 export function PasswordHistory({ entries }: { entries: readonly Entry[] }) {
   const [open, setOpen] = useState(false);
-  const [shown, setShown] = useState<ReadonlySet<number>>(new Set());
+  const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
   const regionId = useId();
-  const toggle = (index: number) =>
+  // Reveal state follows the entry (changedAt, with the n-th duplicate as tiebreaker), not its position.
+  const seen = new Map<string, number>();
+  const keys = entries.map((entry) => {
+    const count = seen.get(entry.changedAt) ?? 0;
+    seen.set(entry.changedAt, count + 1);
+    return `${entry.changedAt}#${count}`;
+  });
+  const toggle = (key: string) =>
     setShown((current) => {
       const next = new Set(current);
-      if (!next.delete(index)) next.add(index);
+      if (!next.delete(key)) next.add(key);
       return next;
     });
   return (
@@ -33,10 +40,9 @@ export function PasswordHistory({ entries }: { entries: readonly Entry[] }) {
         <div id={regionId} data-testid="password-history" className="mt-2">
           <ul className="flex flex-col gap-2">
             {entries.map((entry, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: entries have no id and are static
-              <li key={index} className="flex items-center gap-2">
+              <li key={keys[index]} className="flex items-center gap-2">
                 <span className="min-w-0 flex-1 break-all font-mono text-sm">
-                  {shown.has(index) ? entry.password : MASK}
+                  {shown.has(keys[index] as string) ? entry.password : MASK}
                 </span>
                 <span className="text-muted text-xs">
                   {t("item.historyChanged", {
@@ -44,12 +50,16 @@ export function PasswordHistory({ entries }: { entries: readonly Entry[] }) {
                   })}
                 </span>
                 <IconButton
-                  label={shown.has(index) ? t("common.hide") : t("common.show")}
+                  label={shown.has(keys[index] as string) ? t("common.hide") : t("common.show")}
                   size="sm"
                   variant="ghost"
-                  onClick={() => toggle(index)}
+                  onClick={() => toggle(keys[index] as string)}
                 >
-                  {shown.has(index) ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  {shown.has(keys[index] as string) ? (
+                    <EyeOff className="size-4" />
+                  ) : (
+                    <Eye className="size-4" />
+                  )}
                 </IconButton>
                 <CopyButton label={t("common.copy")} text={entry.password} />
               </li>

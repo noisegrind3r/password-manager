@@ -32,18 +32,39 @@ const formatDate = (iso: string) => new Date(iso).toLocaleString("ru");
 
 export function ItemView({
   item,
-  readOnly,
+  online,
   onEdit,
   onTrash,
+  onRestore,
+  onPurge,
 }: {
   item: VaultItem;
-  readOnly: boolean;
+  online: boolean;
   onEdit: () => void;
   onTrash: () => void;
+  onRestore: () => void;
+  onPurge: () => void;
 }) {
   const [revealed, setRevealed] = useState(false);
+  const inTrash = item.deletedAt !== null;
+  const purgeButton = (
+    <Button variant="danger" disabled={!online} onClick={onPurge}>
+      {t("item.purge")}
+    </Button>
+  );
+  const trashButton = (
+    <Button variant="danger" disabled={!online} onClick={onTrash}>
+      {t("item.trash")}
+    </Button>
+  );
   if (item.status !== "ok") {
-    return <p className="text-muted">{t("vault.corrupt")}</p>;
+    return (
+      <article className="flex flex-col gap-4">
+        <h2 className="font-semibold text-xl">{t("vault.corruptTitle")}</h2>
+        <p className="text-muted">{t("vault.corruptText", { id: item.id })}</p>
+        <div className="flex gap-2">{inTrash ? purgeButton : trashButton}</div>
+      </article>
+    );
   }
   const { payload } = item;
   const login = payload.type === "login" ? payload.login : null;
@@ -110,12 +131,19 @@ export function ItemView({
       {payload.type === "login" && payload.passwordHistory.length > 0 ? (
         <PasswordHistory entries={payload.passwordHistory} />
       ) : null}
-      {readOnly ? null : (
+      {inTrash ? (
         <div className="flex gap-2">
-          <Button onClick={onEdit}>{t("item.edit")}</Button>
-          <Button variant="danger" onClick={onTrash}>
-            {t("item.trash")}
+          <Button disabled={!online} onClick={onRestore}>
+            {t("item.restore")}
           </Button>
+          {purgeButton}
+        </div>
+      ) : (
+        <div className="flex gap-2">
+          <Button disabled={!online} onClick={onEdit}>
+            {t("item.edit")}
+          </Button>
+          {trashButton}
         </div>
       )}
     </article>

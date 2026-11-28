@@ -61,6 +61,7 @@ function Panel({ onUse }: { onUse: (value: string) => void }) {
             max={128}
             value={lengthText}
             onChange={(event) => setLengthText(event.target.value)}
+            onBlur={() => setLengthText(String(length))}
           />
           <Checkbox
             label={t("generator.lower")}
@@ -97,6 +98,7 @@ function Panel({ onUse }: { onUse: (value: string) => void }) {
             max={10}
             value={wordsText}
             onChange={(event) => setWordsText(event.target.value)}
+            onBlur={() => setWordsText(String(words))}
           />
           <TextField
             label={t("generator.separator")}

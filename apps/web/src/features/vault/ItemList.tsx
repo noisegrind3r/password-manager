@@ -19,12 +19,16 @@ export function ItemList({
   query,
   onQueryChange,
   selectedId,
+  online,
+  emptyText,
   onNew,
 }: {
   items: readonly VaultItem[];
   query: string;
   onQueryChange: (query: string) => void;
   selectedId: string | null;
+  online: boolean;
+  emptyText: string;
   onNew: (type: "login" | "note") => void;
 }) {
   return (
@@ -39,7 +43,7 @@ export function ItemList({
         />
         <Menu>
           <MenuTrigger asChild>
-            <Button variant="primary">
+            <Button variant="primary" disabled={!online}>
               <Plus className="size-4" />
               {t("vault.new")}
             </Button>
@@ -51,11 +55,14 @@ export function ItemList({
         </Menu>
       </div>
       {items.length === 0 ? (
-        <p className="text-muted text-sm">
-          {query.trim() === "" ? t("vault.empty") : t("vault.noMatches")}
-        </p>
+        <p className="text-muted text-sm">{emptyText}</p>
       ) : (
-        <ul aria-label={t("vault.listLabel")} className="flex flex-col gap-1 overflow-auto">
+        <ul
+          // biome-ignore lint/a11y/noRedundantRoles: Tailwind preflight removes list semantics in Safari/VoiceOver
+          role="list"
+          aria-label={t("vault.listLabel")}
+          className="flex flex-col gap-1 overflow-auto"
+        >
           {items.map((item) => (
             <li key={item.id}>
               <Link

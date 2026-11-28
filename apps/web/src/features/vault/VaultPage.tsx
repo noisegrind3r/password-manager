@@ -1,7 +1,7 @@
 import type { ConflictError } from "@pm/client";
-import { useToast } from "@pm/ui";
+import { ConfirmDialog, useToast } from "@pm/ui";
 import { ArrowLeft } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { t } from "../../i18n/t";
 import { errorMessage } from "../../lib/errors";
@@ -30,19 +30,41 @@ export function VaultPage({ view }: { view: VaultView }) {
   const [params] = useSearchParams();
   const [query, setQuery] = useState("");
   const [conflict, setConflict] = useState<ConflictError | null>(null);
+  const [purgeId, setPurgeId] = useState<string | null>(null);
 
   const allItems = snapshot.state === "unlocked" ? snapshot.items : [];
   const items = useMemo(
     () => filterItems(allItems, view, query, folderId),
     [allItems, view, query, folderId],
   );
-  if (snapshot.state !== "unlocked") return null;
 
   const selectedId = params.get("item");
+  const editing = params.get("edit") === "1";
+  const selected = selectedId ? allItems.find((item) => item.id === selectedId) : undefined;
+  // Only live, readable items can be edited.
+  const editable =
+    selected !== undefined && selected.status === "ok" && selected.deletedAt === null;
+  const editorBroken = editing && selectedId !== null && !editable;
+  const selectedMissing = selected === undefined;
+
+  // The item under edit was purged, trashed or became unreadable during a sync.
+  useEffect(() => {
+    if (!editorBroken) return;
+    navigate(
+      {
+        pathname,
+        search: selectedMissing || !selectedId ? "" : `?item=${encodeURIComponent(selectedId)}`,
+      },
+      { replace: true },
+    );
+    toast(t("vault.changedElsewhere"));
+  }, [editorBroken, selectedMissing, selectedId, pathname, navigate, toast]);
+
+  if (snapshot.state !== "unlocked") return null;
+
+  const online = snapshot.online;
   const newType =
     params.get("new") === "note" ? "note" : params.get("new") === "login" ? "login" : null;
-  const editing = params.get("edit") === "1";
-  const selected = selectedId ? snapshot.items.find((item) => item.id === selectedId) : undefined;
   const detailOpen = newType !== null || selected !== undefined;
 
   const show = (id: string) => navigate({ pathname, search: `?item=${encodeURIComponent(id)}` });
@@ -57,6 +79,36 @@ export function VaultPage({ view }: { view: VaultView }) {
     }
   };
 
+  const restore = async (id: string) => {
+    try {
+      await store.restoreItem(id);
+      close();
+    } catch (error) {
+      toast(errorMessage(error), "error");
+    }
+  };
+
+  const purge = async (id: string) => {
+    try {
+      await store.purgeItem(id);
+      close();
+    } catch (error) {
+      // the dialog closes first: toasts are invisible under a native modal
+      setPurgeId(null);
+      toast(errorMessage(error), "error");
+    }
+  };
+
+  const liveCount = snapshot.items.filter((item) => item.deletedAt === null).length;
+  let emptyText = t("vault.empty");
+  if (view === "trash")
+    emptyText = query.trim() === "" ? t("vault.emptyTrash") : t("vault.noMatches");
+  else if (liveCount > 0) {
+    if (query.trim() !== "") emptyText = t("vault.noMatches");
+    else if (view === "favorites") emptyText = t("vault.emptyFavorites");
+    else if (view === "folder") emptyText = t("vault.emptyFolder");
+  }
+
   let detail = <p className="text-muted text-sm">{t("vault.select")}</p>;
   if (newType) {
     detail = (
@@ -70,7 +122,7 @@ export function VaultPage({ view }: { view: VaultView }) {
     );
   } else if (selected) {
     detail =
-      editing && selected.status === "ok" ? (
+      editing && editable ? (
         <ItemEditor
           key={`edit-${selected.id}`}
           target={{ kind: "edit", item: selected }}
@@ -82,11 +134,13 @@ export function VaultPage({ view }: { view: VaultView }) {
         <ItemView
           key={selected.id}
           item={selected}
-          readOnly={selected.deletedAt !== null}
+          online={online}
           onEdit={() =>
             navigate({ pathname, search: `?item=${encodeURIComponent(selected.id)}&edit=1` })
           }
           onTrash={() => void trash(selected.id)}
+          onRestore={() => void restore(selected.id)}
+          onPurge={() => setPurgeId(selected.id)}
         />
       );
   }
@@ -100,6 +154,8 @@ export function VaultPage({ view }: { view: VaultView }) {
           query={query}
           onQueryChange={setQuery}
           selectedId={selectedId}
+          online={online}
+          emptyText={emptyText}
           onNew={(type) => navigate({ pathname, search: `?new=${type}` })}
         />
       </section>
@@ -115,6 +171,18 @@ export function VaultPage({ view }: { view: VaultView }) {
         ) : null}
         {detail}
       </section>
+      {purgeId ? (
+        <ConfirmDialog
+          open
+          danger
+          onOpenChange={(open) => !open && setPurgeId(null)}
+          title={t("item.purgeTitle")}
+          description={t("item.purgeText")}
+          confirmLabel={t("common.delete")}
+          cancelLabel={t("common.cancel")}
+          onConfirm={() => purge(purgeId)}
+        />
+      ) : null}
       {conflict ? (
         <ConflictDialog
           error={conflict}

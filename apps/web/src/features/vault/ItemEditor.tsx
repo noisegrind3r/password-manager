@@ -95,8 +95,8 @@ export function ItemEditor({
         ...(password === "" ? {} : { password }),
         ...(totp.trim() === "" ? {} : { totp: totp.trim() }),
         uris: urls
-          .filter((entry) => entry.uri.trim() !== "")
-          .map(({ uri, match }) => ({ uri, match })),
+          .map(({ uri, match }) => ({ uri: uri.trim(), match }))
+          .filter((entry) => entry.uri !== ""),
       },
       passwordHistory: existing?.payload.type === "login" ? existing.payload.passwordHistory : [],
     };
@@ -167,7 +167,7 @@ export function ItemEditor({
             <GeneratorPopover onUse={setPassword} />
           </div>
           <div className="flex flex-col gap-3">
-            {urls.map((entry) => (
+            {urls.map((entry, index) => (
               <div key={entry.key} className="flex items-end gap-2">
                 <TextField
                   label={t("editor.url")}
@@ -186,7 +186,7 @@ export function ItemEditor({
                   variant="ghost"
                   onClick={() => setUrls((current) => current.filter((e) => e.key !== entry.key))}
                 >
-                  {t("editor.removeUrl")}
+                  {t("editor.removeUrl", { n: index + 1 })}
                 </Button>
               </div>
             ))}
