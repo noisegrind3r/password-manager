@@ -1,0 +1,16 @@
+@import "tailwindcss";
+@import "@pm/ui/theme.css";
+@source "../../../../packages/shared/ui/src";
+
+html,
+body {
+  width: 360px;
+  min-height: 560px;
+}
+
+body {
+  margin: 0;
+  background: var(--color-surface);
+  color: var(--color-fg);
+  font-family: system-ui, sans-serif;
+}

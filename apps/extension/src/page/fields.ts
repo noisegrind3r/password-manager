@@ -79,7 +79,11 @@ export function insert(
 ): { filled: ("username" | "password")[] } {
   const filled: ("username" | "password")[] = [];
   if (location.origin !== expected.origin) return { filled };
-  if (expected.pathname !== null && location.pathname !== expected.pathname) return { filled };
+  // chrome.scripting drops null object properties from args, so "no path to check" and "no value"
+  // arrive as missing keys: test for strings, never for null
+  if (typeof expected.pathname === "string" && location.pathname !== expected.pathname) {
+    return { filled };
+  }
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
   if (!setter) return { filled };
   const fields = findFields(document);
@@ -88,11 +92,11 @@ export function insert(
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
   };
-  if (fields.username && values.username !== null) {
+  if (fields.username && typeof values.username === "string") {
     write(fields.username, values.username);
     filled.push("username");
   }
-  if (fields.password && values.password !== null) {
+  if (fields.password && typeof values.password === "string") {
     write(fields.password, values.password);
     filled.push("password");
   }

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Login fixture</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <form action="javascript:void(0)">
+      <input id="username" name="username" autocomplete="username" />
+      <input id="password" name="password" type="password" autocomplete="current-password" />
+      <button type="submit">Sign in</button>
+    </form>
+    <script>
+      window.inputEvents = 0;
+      document.addEventListener("input", () => {
+        window.inputEvents += 1;
+      });
+    </script>
+  </body>
+</html>

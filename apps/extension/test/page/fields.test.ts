@@ -66,6 +66,14 @@ describe("insert", () => {
       hasPassword: true,
     });
   });
+  test("copes with null properties arriving as missing keys (chrome.scripting args)", () => {
+    document.body.innerHTML = `<form><input id="u" type="text"><input id="p" type="password"></form>`;
+    const expected = { origin: location.origin } as { origin: string; pathname: string | null };
+    const values = { password: "pw" } as { username: string | null; password: string | null };
+    expect(insert(expected, values).filled).toEqual(["password"]);
+    expect((document.getElementById("u") as HTMLInputElement).value).toBe("");
+    expect((document.getElementById("p") as HTMLInputElement).value).toBe("pw");
+  });
   test("refuses a different path for exact records", () => {
     document.body.innerHTML = `<input type="password">`;
     expect(
