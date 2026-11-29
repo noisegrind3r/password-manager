@@ -10,7 +10,7 @@ const DIST = fileURLToPath(new URL("../dist", import.meta.url));
  * second after the worker starts, and the extension locks the vault on it. Let that startup event
  * pass before the test acts, or it can land in the middle of a sign-in.
  */
-async function settleIdle(worker: Worker): Promise<void> {
+export async function settleIdle(worker: Worker): Promise<void> {
   await worker.evaluate(async () => {
     if ((await chrome.idle.queryState(15)) === "active") return;
     await new Promise<void>((resolve) => {

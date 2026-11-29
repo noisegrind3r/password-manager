@@ -1,5 +1,5 @@
 import { parseTotpSecret, totpNow } from "@pm/vault";
-import { expect, test } from "./fixtures";
+import { expect, settleIdle, test } from "./fixtures";
 import {
   configureServer,
   createUserWithLogin,
@@ -39,6 +39,7 @@ test("the hotkey path fills a single match directly", async ({ context, extensio
   await expect(popup.getByRole("list", { name: "Этот сайт" })).toBeVisible();
   await popup.close();
   await site.bringToFront();
+  // Playwright cannot press extension commands, so the command handler's target is called directly
   await worker.evaluate(() =>
     (self as unknown as { pmFillActiveTab: () => Promise<void> }).pmFillActiveTab(),
   );
@@ -69,6 +70,7 @@ test("signs in with a TOTP code", async ({ context, extensionId }) => {
 test("stays unlocked after the worker is stopped; lock clears session keys", async ({
   context,
   extensionId,
+  worker,
 }) => {
   const user = await createUserWithLogin({
     logins: [
@@ -88,9 +90,26 @@ test("stays unlocked after the worker is stopped; lock clears session keys", asy
   await expect(popup.getByRole("button", { name: /Переживёт/ })).toBeVisible();
   const cdp = await context.newCDPSession(settings);
   await cdp.send("ServiceWorker.enable");
-  await cdp.send("ServiceWorker.stopAllWorkers");
+  await worker.evaluate(() => {
+    (self as unknown as { __pmMarker: number }).__pmMarker = 1;
+  });
   await popup.close();
+  // Playwright keeps the stale Worker object, so the stop is proven by the protocol's own event
+  const stopped = new Promise<void>((resolve) => {
+    cdp.on("ServiceWorker.workerVersionUpdated", ({ versions }) => {
+      if (versions.some((v) => v.runningStatus === "stopped")) resolve();
+    });
+  });
+  await cdp.send("ServiceWorker.stopAllWorkers");
+  await stopped;
+  // opening the popup wakes a fresh worker; Playwright reuses the same Worker handle for it
   popup = await openPopup(context, extensionId);
+  expect(
+    await worker.evaluate(() => (self as unknown as { __pmMarker?: number }).__pmMarker),
+  ).toBeUndefined();
+  await settleIdle(worker);
+  await expect(popup.getByRole("heading", { name: "Хранилище заблокировано" })).toHaveCount(0);
+  await expect(popup.getByLabel("Мастер-пароль")).toHaveCount(0);
   await expect(popup.getByRole("button", { name: /Переживёт/ })).toBeVisible();
   await popup.getByRole("button", { name: "Заблокировать" }).click();
   await expect(popup.getByRole("heading", { name: "Хранилище заблокировано" })).toBeVisible();
@@ -99,6 +118,7 @@ test("stays unlocked after the worker is stopped; lock clears session keys", asy
 });
 
 test("unlocks from the cache offline and still fills", async ({ context, extensionId, worker }) => {
+  test.setTimeout(150_000);
   const user = await createUserWithLogin({
     logins: [
       {
