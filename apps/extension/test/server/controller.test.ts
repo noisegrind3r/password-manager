@@ -72,6 +72,7 @@ function stubPorts(overrides: Partial<ControllerPorts> = {}) {
     fillGenerated: vi.fn(async () => ({ ok: false as const, error: "not_fillable" as const })),
     fillOtp: vi.fn(async () => ({ ok: false as const, error: "not_fillable" as const })),
     toContent: vi.fn(),
+    toTab: vi.fn(),
     openPopup: vi.fn(async () => true),
     onUnlockedChange: vi.fn(),
     ...overrides,
@@ -353,6 +354,58 @@ describe("ExtensionController", () => {
         state: { view: "unlocked", syncing: false },
       }),
     );
+  });
+
+  test("setServer during or right after a background sync lets the next sync start at once", async () => {
+    const { email } = await registerWithItem(env.server);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let slow = false;
+    let syncs = 0;
+    let slowDone: Promise<unknown> = Promise.resolve();
+    const clock = { now: Date.now() };
+    const ports = stubPorts({
+      now: () => clock.now,
+      fetch: async (input, init) => {
+        if (!String(input).includes("/sync")) return fetch(input, init);
+        syncs++;
+        if (!slow) return fetch(input, init);
+        const reply = gate.then(() => fetch(input, init));
+        slowDone = reply;
+        return reply;
+      },
+    });
+    const { controller: c } = await setup(env, ports);
+    const signInAndAsk = async () => {
+      expect(await c.handle({ type: "signIn", email, password: PASSWORD })).toEqual({ ok: true });
+      const before = syncs;
+      const reply = await c.handle({ type: "getState" });
+      return { reply, started: syncs - before };
+    };
+
+    // during: the first store's sync hangs while the server is set again, and ends only after
+    await c.handle({ type: "signIn", email, password: PASSWORD });
+    slow = true;
+    expect(await c.handle({ type: "getState" })).toMatchObject({ state: { syncing: true } });
+    expect(await c.handle({ type: "setServer", url: env.server.url })).toEqual({ ok: true });
+    slow = false;
+    release();
+    await slowDone.catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 100)); // the old sync's finally runs
+    const during = await signInAndAsk();
+    expect(during.started).toBe(1);
+    expect(during.reply).toMatchObject({ state: { view: "unlocked", syncing: true } });
+    await vi.waitFor(async () =>
+      expect(await c.handle({ type: "getState" })).toMatchObject({ state: { syncing: false } }),
+    );
+
+    // after: a sync has just finished (inside the cooldown) when the server is set again
+    clock.now += 100;
+    expect(await c.handle({ type: "setServer", url: env.server.url })).toEqual({ ok: true });
+    const after = await signInAndAsk();
+    expect(after.started).toBe(1);
   });
 
   test("signs in with a TOTP second factor", async () => {

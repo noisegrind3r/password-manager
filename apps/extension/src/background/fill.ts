@@ -85,8 +85,11 @@ export type FillerDeps = {
   onFilled(tabId: number, itemId: string): void;
 };
 
+/** An inline session's document; its URL, not the tab's, picks the record's URI. */
+type SessionTarget = { documentId: string; url: string };
+
 export type Filler = {
-  fill(itemId: string, tabId: number, target?: { documentId: string }): Promise<FillOutcome>;
+  fill(itemId: string, tabId: number, target?: SessionTarget): Promise<FillOutcome>;
   fillGenerated(
     tabId: number,
     documentId: string,
@@ -96,8 +99,7 @@ export type Filler = {
   fillOtp(
     itemId: string,
     tabId: number,
-    documentId: string,
-    origin: string,
+    target: SessionTarget & { origin: string },
   ): Promise<{ ok: true } | Failure>;
   fillActiveTab(): Promise<void>;
 };
@@ -146,16 +148,12 @@ export function createFiller(deps: FillerDeps): Filler {
     return results[0]?.result;
   }
 
-  async function fill(
-    itemId: string,
-    tabId: number,
-    target?: { documentId: string },
-  ): Promise<FillOutcome> {
+  async function fill(itemId: string, tabId: number, target?: SessionTarget): Promise<FillOutcome> {
     const creds = controller.credentials(itemId);
     if (!creds || (!creds.password && !creds.username)) return fail("not_found");
     const url = await webUrl(tabId);
     if (!url) return fail("not_fillable");
-    const uri = itemUri(itemId, url, creds);
+    const uri = itemUri(itemId, target?.url ?? url, creds);
     if (!uri) return fail("origin_mismatch");
 
     try {
@@ -261,14 +259,13 @@ export function createFiller(deps: FillerDeps): Filler {
   async function fillOtp(
     itemId: string,
     tabId: number,
-    documentId: string,
-    origin: string,
+    target: SessionTarget & { origin: string },
   ): Promise<{ ok: true } | Failure> {
+    const { documentId, origin } = target;
     const creds = controller.credentials(itemId);
     if (!creds?.totp) return fail("not_found");
-    const url = await webUrl(tabId);
-    if (!url) return fail("not_fillable");
-    const uri = itemUri(itemId, url, creds);
+    if (!(await webUrl(tabId))) return fail("not_fillable");
+    const uri = itemUri(itemId, target.url, creds);
     if (!uri || !frameAccepts(origin, uri)) return fail("origin_mismatch");
     let code: string;
     try {

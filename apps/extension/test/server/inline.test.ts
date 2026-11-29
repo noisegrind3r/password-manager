@@ -70,7 +70,7 @@ async function serverItems(server: TestServer, email: string) {
   return items;
 }
 
-function stubPorts(env: { failWrites: boolean }) {
+function stubPorts(env: { failWrites: boolean; skewMs: number }) {
   return {
     fetch: (input: RequestInfo | URL, init?: RequestInit) => {
       if (env.failWrites && init?.method === "POST" && String(input).includes("/items")) {
@@ -78,7 +78,7 @@ function stubPorts(env: { failWrites: boolean }) {
       }
       return fetch(input, init);
     },
-    now: () => Date.now(),
+    now: () => Date.now() + env.skewMs,
     activeTab: vi.fn(async () => ({ id: TAB_ID, url: PAGE })),
     copy: vi.fn(async (_text: string) => {}),
     clipboardDone: vi.fn(async (_seq: number) => {}),
@@ -86,13 +86,14 @@ function stubPorts(env: { failWrites: boolean }) {
     fillGenerated: vi.fn(async () => ({ ok: true as const })),
     fillOtp: vi.fn(async () => ({ ok: true as const })),
     toContent: vi.fn(),
+    toTab: vi.fn(),
     openPopup: vi.fn(async () => true),
     onUnlockedChange: vi.fn(),
   } satisfies ControllerPorts;
 }
 
 async function setup(env: Env, email: string | null) {
-  const net = { failWrites: false };
+  const net = { failWrites: false, skewMs: 0 };
   const ports = stubPorts(net);
   const storage = await openStorage({
     local: fakeStorageArea({ serverUrl: env.server.url }),
@@ -315,7 +316,7 @@ describe("inline sessions and saving", () => {
     expect(await c.handle({ type: "inlineFill", nonce, id }, fromTab())).toMatchObject({
       ok: true,
     });
-    expect(ports.fill).toHaveBeenLastCalledWith(id, TAB_ID, { documentId: "DOC-5" });
+    expect(ports.fill).toHaveBeenLastCalledWith(id, TAB_ID, { documentId: "DOC-5", url: PAGE });
     expect(await c.handle({ type: "inlineContext", nonce }, fromTab())).toEqual({
       ok: false,
       error: "inline_expired",
@@ -371,6 +372,84 @@ describe("inline sessions and saving", () => {
         ok: true,
       },
     );
+  });
+
+  test("a request with a forgotten nonce closes that nonce's frame in the sender's tab", async () => {
+    const email = await register(env.server);
+    const { c, ports } = await setup(env, email);
+    const nonce = "A".repeat(22); // a session the worker no longer knows (restart, TTL)
+    expect(await c.handle({ type: "inlineClose", nonce }, fromTab())).toEqual({
+      ok: false,
+      error: "inline_expired",
+    });
+    expect(ports.toTab).toHaveBeenCalledWith(TAB_ID, { type: "closeInline", nonce });
+    ports.toTab.mockClear();
+    expect(await c.handle({ type: "inlineContext", nonce })).toMatchObject({ ok: false });
+    expect(ports.toTab).not.toHaveBeenCalled();
+    expect(ports.toContent).not.toHaveBeenCalled();
+  });
+
+  test("the banner keeps its pending submit past 60 s while it is open", async () => {
+    const email = await register(env.server);
+    const { c, net } = await setup(env, email);
+    await c.handleContent({ type: "submitted", username: "late", password: "late-pw-1" }, frame());
+    const nonce = await open(c, "save");
+    if (!nonce) throw new Error("expected a save session");
+    net.skewMs = 61_000; // the tab's pending submit has expired, the banner is still open
+    expect(await c.handleContent({ type: "pendingSave" }, frame())).toEqual({
+      ok: true,
+      pending: false,
+    });
+    expect(await c.handle({ type: "inlineContext", nonce }, fromTab())).toMatchObject({
+      save: { plan: "save", username: "late" },
+    });
+    expect(await c.handle({ type: "inlineSave", nonce, decision: "confirm" }, fromTab())).toEqual(
+      OK,
+    );
+    expect((await serverItems(env.server, email)).map((i) => i.payload.login.password)).toEqual([
+      "late-pw-1",
+    ]);
+  });
+
+  test("already saved credentials leave no pending submit and no banner", async () => {
+    const email = await register(env.server, login("alice", "same-pw"));
+    const { c } = await setup(env, email);
+    expect(
+      await c.handleContent(
+        { type: "submitted", username: "ALICE ", password: "same-pw" },
+        frame(),
+      ),
+    ).toEqual(OK);
+    expect(await c.handleContent({ type: "pendingSave" }, frame())).toEqual({
+      ok: true,
+      pending: false,
+    });
+    expect(await open(c, "save")).toBeNull();
+  });
+
+  test("a second confirm while the first is written does not save twice", async () => {
+    const email = await register(env.server);
+    const { c } = await setup(env, email);
+    await c.handleContent({ type: "submitted", username: "dup", password: "dup-pw-1" }, frame());
+    const nonce = await open(c, "save");
+    if (!nonce) throw new Error("expected a save session");
+    const confirm = () => c.handle({ type: "inlineSave", nonce, decision: "confirm" }, fromTab());
+    expect(await Promise.all([confirm(), confirm()])).toEqual([OK, OK]);
+    expect(await serverItems(env.server, email)).toHaveLength(1);
+  });
+
+  test("«Использовать» again after a failed fill reuses the tab's draft", async () => {
+    const email = await register(env.server);
+    const { c, ports } = await setup(env, email);
+    const nonce = await open(c, "newPassword");
+    if (!nonce) throw new Error("expected a session");
+    const use = () =>
+      c.handle({ type: "inlineUseGenerated", nonce, password: "Gen-pass-123456" }, fromTab());
+    ports.fillGenerated.mockResolvedValueOnce({ ok: false, error: "no_fields" } as never);
+    expect(await use()).toEqual({ ok: false, error: "no_fields" });
+    expect(await use()).toEqual(OK);
+    expect(ports.fillGenerated).toHaveBeenCalledTimes(2);
+    expect((await serverItems(env.server, email)).map((i) => i.payload.name)).toEqual([DRAFT_NAME]);
   });
 
   /** Runs `during` once, synchronously, when the draft lands in the store (before createDraft returns). */

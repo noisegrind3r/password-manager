@@ -29,8 +29,7 @@ const ports: ControllerPorts = {
   fill: async (itemId, tabId, target) => (await filler()).fill(itemId, tabId, target),
   fillGenerated: async (tabId, documentId, origin, password) =>
     (await filler()).fillGenerated(tabId, documentId, origin, password),
-  fillOtp: async (itemId, tabId, documentId, origin) =>
-    (await filler()).fillOtp(itemId, tabId, documentId, origin),
+  fillOtp: async (itemId, tabId, target) => (await filler()).fillOtp(itemId, tabId, target),
   onUnlockedChange: createSchedule(chrome),
   toContent: (target, message) => {
     recordForE2E(message);
@@ -40,6 +39,10 @@ const ports: ControllerPorts = {
         documentId: target.documentId,
       })
       .catch(() => {});
+  },
+  toTab: (tabId, message) => {
+    recordForE2E(message);
+    chrome.tabs.sendMessage(tabId, message).catch(() => {});
   },
   openPopup: () =>
     chrome.action.openPopup().then(

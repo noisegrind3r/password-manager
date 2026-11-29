@@ -335,6 +335,11 @@ describe("fill pinned to a document, generated passwords and codes", () => {
     login: creds,
     passwordHistory: [],
   } as unknown as ItemPayload;
+  const session = (documentId: string, origin: string) => ({
+    documentId,
+    origin,
+    url: `${origin}/2fa`,
+  });
   const scoutResult = (
     frameId: number,
     documentId: string,
@@ -346,7 +351,9 @@ describe("fill pinned to a document, generated passwords and codes", () => {
     result: { origin, pathname: "/", hasUsername: true, hasPassword },
   });
 
-  function setup(opts: { scouted?: unknown[]; insert?: unknown }) {
+  function setup(opts: { scouted?: unknown[]; insert?: unknown; creds?: typeof creds }) {
+    const record = opts.creds ?? creds;
+    const item = { ...payload, login: record } as unknown as ItemPayload;
     const injections: Record<string, unknown>[] = [];
     const onFilled = vi.fn((_tabId: number, _itemId: string) => {});
     const executeScript = vi.fn(async (inj: Record<string, unknown>) => {
@@ -362,8 +369,8 @@ describe("fill pinned to a document, generated passwords and codes", () => {
         action: { openPopup: async () => {} },
       } as unknown as FillerApi,
       controller: {
-        credentials: (id) => (id === "1" ? creds : null),
-        items: () => [{ id: "1", payload }],
+        credentials: (id) => (id === "1" ? record : null),
+        items: () => [{ id: "1", payload: item }],
         store: null,
       },
       copy: async () => {},
@@ -380,7 +387,9 @@ describe("fill pinned to a document, generated passwords and codes", () => {
       scouted: [scoutResult(0, "TOP"), scoutResult(4, "SESSION", ORIGIN, false)],
       insert: { filled: ["username"] },
     });
-    expect(await t.filler.fill("1", 5, { documentId: "SESSION" })).toMatchObject({ ok: true });
+    expect(await t.filler.fill("1", 5, { documentId: "SESSION", url: `${ORIGIN}/` })).toMatchObject(
+      { ok: true },
+    );
     expect(t.inserts()[0]?.target).toEqual({ tabId: 5, documentIds: ["SESSION"] });
     expect(t.onFilled).toHaveBeenCalledWith(5, "1");
   });
@@ -396,7 +405,7 @@ describe("fill pinned to a document, generated passwords and codes", () => {
         },
       ],
     });
-    expect(await noFields.filler.fill("1", 5, { documentId: "SESSION" })).toEqual({
+    expect(await noFields.filler.fill("1", 5, { documentId: "SESSION", url: ORIGIN })).toEqual({
       ok: false,
       error: "no_fields",
     });
@@ -405,7 +414,7 @@ describe("fill pinned to a document, generated passwords and codes", () => {
 
   test("a stale session document never receives the fill (OLD vs NEW)", async () => {
     const t = setup({ scouted: [scoutResult(0, "NEW")], insert: { filled: ["password"] } });
-    expect(await t.filler.fill("1", 5, { documentId: "OLD" })).toEqual({
+    expect(await t.filler.fill("1", 5, { documentId: "OLD", url: ORIGIN })).toEqual({
       ok: false,
       error: "no_fields",
     });
@@ -437,11 +446,11 @@ describe("fill pinned to a document, generated passwords and codes", () => {
 
   test("fillOtp inserts the current code into the session document", async () => {
     const t = setup({ insert: { filled: true } });
-    expect(await t.filler.fillOtp("1", 5, "D", ORIGIN)).toEqual({ ok: true });
+    expect(await t.filler.fillOtp("1", 5, session("D", ORIGIN))).toEqual({ ok: true });
     expect(t.inserts()[0]?.target).toEqual({ tabId: 5, documentIds: ["D"] });
     expect(t.inserts()[0]?.args).toEqual([{ origin: ORIGIN }, expect.stringMatching(/^\d{6}$/)]);
     const none = setup({ insert: { filled: false } });
-    expect(await none.filler.fillOtp("1", 5, "D", ORIGIN)).toEqual({
+    expect(await none.filler.fillOtp("1", 5, session("D", ORIGIN))).toEqual({
       ok: false,
       error: "no_fields",
     });
@@ -449,10 +458,38 @@ describe("fill pinned to a document, generated passwords and codes", () => {
 
   test("fillOtp refuses a frame of another origin and never injects the code", async () => {
     const t = setup({ insert: { filled: true } });
-    expect(await t.filler.fillOtp("1", 5, "D", "https://evil.example")).toEqual({
+    expect(await t.filler.fillOtp("1", 5, session("D", "https://evil.example"))).toEqual({
       ok: false,
       error: "origin_mismatch",
     });
     expect(t.injections).toEqual([]);
+  });
+
+  test("a session frame's own URL, not the tab's, picks the record's URI", async () => {
+    // the tab shows a.localhost/top; the session frame is the SSO page of another host
+    const SSO = "https://sso.b.localhost";
+    const twoUris = {
+      ...creds,
+      uris: [
+        { uri: "https://login.a.localhost/signin", match: "exact" as const },
+        { uri: SSO, match: "host" as const },
+      ],
+    } as unknown as typeof creds;
+    const filled = setup({
+      creds: twoUris,
+      scouted: [scoutResult(4, "SSO-DOC", SSO)],
+      insert: { filled: ["password"] },
+    });
+    expect(
+      await filled.filler.fill("1", 5, { documentId: "SSO-DOC", url: `${SSO}/login` }),
+    ).toMatchObject({ ok: true });
+    expect(filled.inserts()[0]?.args).toEqual([
+      { origin: SSO, pathname: null },
+      { username: "alice", password: "pw" },
+    ]);
+    const code = setup({ creds: twoUris, insert: { filled: true } });
+    expect(
+      await code.filler.fillOtp("1", 5, { documentId: "SSO-DOC", origin: SSO, url: `${SSO}/2fa` }),
+    ).toEqual({ ok: true });
   });
 });

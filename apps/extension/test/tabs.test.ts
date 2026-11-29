@@ -98,6 +98,34 @@ describe("per-tab memory", () => {
     now = 60 * MIN + 1;
     expect(mem.draft(1)).toBeNull();
   });
+  test("expired entries of every tab are swept on the next write, unread", () => {
+    const internals = mem as unknown as Record<string, Map<unknown, unknown>>;
+    const sizes = () =>
+      ["sessions", "pendings", "firstSteps", "lastFilleds", "drafts"].map(
+        (k) => internals[k]?.size,
+      );
+    mem.openSession(base);
+    mem.setPending(1, pend);
+    mem.setFirstStep(1, "a.com", "bob");
+    mem.setLastFilled(1, "x");
+    mem.setDraft(1, { id: "x", password: "p", site: "a.com" });
+    now = 60_001; // the pending submit expired
+    mem.setLastFilled(2, "y");
+    expect(sizes()).toEqual([1, 0, 1, 2, 1]);
+    now = 10 * MIN + 1; // session, first step and the first lastFilled expired
+    mem.openSession({ ...base, tabId: 3 });
+    expect(sizes()).toEqual([1, 0, 0, 0, 1]);
+    now = 60 * MIN + 1; // the draft too
+    mem.setPending(4, { ...pend, at: now });
+    expect(sizes()).toEqual([0, 1, 0, 0, 0]);
+  });
+  test("dropPending removes only the same pending submit", () => {
+    mem.setPending(1, pend);
+    mem.dropPending(1, { ...pend });
+    expect(mem.pending(1)).toBe(pend);
+    mem.dropPending(1, pend);
+    expect(mem.pending(1)).toBeNull();
+  });
   function fill(tab: number) {
     mem.setPending(tab, pend);
     mem.setFirstStep(tab, "a.com", "bob");

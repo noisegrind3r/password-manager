@@ -64,8 +64,12 @@ export type ControllerPorts = {
   copy(text: string): Promise<void>;
   /** The offscreen clipboard has cleared itself; close its document. */
   clipboardDone(seq: number): Promise<void>;
-  /** With `target`, only that document of the tab is filled (inline sessions). */
-  fill(itemId: string, tabId: number, target?: { documentId: string }): Promise<FillOutcome>;
+  /** With `target`, only that document of the tab is filled, matched by its URL (inline sessions). */
+  fill(
+    itemId: string,
+    tabId: number,
+    target?: { documentId: string; url: string },
+  ): Promise<FillOutcome>;
   fillGenerated(
     tabId: number,
     documentId: string,
@@ -75,8 +79,7 @@ export type ControllerPorts = {
   fillOtp(
     itemId: string,
     tabId: number,
-    documentId: string,
-    origin: string,
+    target: { documentId: string; origin: string; url: string },
   ): Promise<{ ok: true } | Failure>;
   /** schedule.ts */
   onUnlockedChange(unlocked: boolean, lockTimeoutMinutes: number | null): void;
@@ -85,6 +88,11 @@ export type ControllerPorts = {
     target: { tabId: number; frameId: number; documentId: string },
     message: ToContent,
   ): void;
+  /**
+   * A command to every frame of the tab, for a session the worker no longer knows (and so cannot
+   * address by frame); only the content script holding the nonce acts on it.
+   */
+  toTab(tabId: number, message: ToContent): void;
   /** chrome.action.openPopup(); false if Chrome refused. */
   openPopup(): Promise<boolean>;
 };
@@ -161,6 +169,8 @@ export class ExtensionController {
   #effects: Promise<void> = Promise.resolve();
   /** Inline sessions and per-tab memory; dropped whenever the vault leaves `unlocked`. */
   readonly #tabs: TabMemory;
+  /** The save being written per tab; a second confirm (double click) gets the same answer. */
+  readonly #saving = new Map<number, Promise<unknown>>();
 
   private constructor(storage: ExtensionStorage, ports: ControllerPorts) {
     this.#storage = storage;
@@ -208,7 +218,8 @@ export class ExtensionController {
     const { tabId } = sender;
     switch (request.type) {
       case "openInline": {
-        if (request.kind === "save" && (sender.frameId !== 0 || !this.#tabs.pending(tabId))) {
+        const pending = request.kind === "save" ? this.#tabs.pending(tabId) : null;
+        if (request.kind === "save" && (sender.frameId !== 0 || !pending)) {
           return { ok: true, nonce: null };
         }
         // a replaced session is the same frame reopening: its nonce is dropped, and no
@@ -220,6 +231,7 @@ export class ExtensionController {
           origin: sender.origin,
           url: sender.url,
           kind: request.kind,
+          ...(pending ? { pending } : {}),
         });
         return { ok: true, nonce: session.nonce };
       }
@@ -233,6 +245,9 @@ export class ExtensionController {
           this.#tabs.setPending(tabId, { blocked: "locked", at });
         } else if (!snapshot.online) {
           this.#tabs.setPending(tabId, { blocked: "offline", at });
+        } else if (this.#planFor(tabId, sender.url, username, password).kind === "none") {
+          // already saved as typed: no banner (the page knows what it typed, the reply is the same)
+          this.#tabs.takePending(tabId);
         } else {
           this.#tabs.setPending(tabId, { blocked: false, url: sender.url, username, password, at });
         }
@@ -374,19 +389,29 @@ export class ExtensionController {
   /** Every fill goes to the session's own document; the session is closed after a success. */
   async #inline(request: InlineRequest, senderTabId: number | undefined): Promise<unknown> {
     const s = this.#tabs.session(request.nonce, senderTabId);
-    if (!s) return failure("inline_expired");
+    if (!s) {
+      // a worker restart or TTL forgot the session: its frame would stay open for good
+      if (senderTabId !== undefined) {
+        this.#ports.toTab(senderTabId, { type: "closeInline", nonce: request.nonce });
+      }
+      return failure("inline_expired");
+    }
     switch (request.type) {
       case "inlineContext":
         return this.#inlineContext(s);
       case "inlineFill":
         return this.#closeOnSuccess(
           s,
-          await this.#ports.fill(request.id, s.tabId, { documentId: s.documentId }),
+          await this.#ports.fill(request.id, s.tabId, { documentId: s.documentId, url: s.url }),
         );
       case "inlineOtp":
         return this.#closeOnSuccess(
           s,
-          await this.#ports.fillOtp(request.id, s.tabId, s.documentId, s.origin),
+          await this.#ports.fillOtp(request.id, s.tabId, {
+            documentId: s.documentId,
+            origin: s.origin,
+            url: s.url,
+          }),
         );
       case "inlineUseGenerated":
         return this.#inlineUseGenerated(s, request.password);
@@ -472,24 +497,33 @@ export class ExtensionController {
     };
   }
 
-  /** What the save banner offers for the tab's pending submit. Never the password itself. */
+  /** What the save banner offers for the submit it was opened for. Never the password itself. */
   #savePrompt(s: InlineSession): Extract<InlineContext, { kind: "save" }>["save"] {
-    const pending = this.#tabs.pending(s.tabId);
+    const pending = s.pending;
     if (!pending) return null;
     if (pending.blocked) return { blocked: pending.blocked };
     if (this.#store?.getSnapshot().state !== "unlocked") return { blocked: "locked" };
-    const items = this.#liveItems();
-    const plan = planSave({
-      pageUrl: pending.url,
-      username: pending.username,
-      password: pending.password,
-      items,
-      draft: this.#draftFor(s.tabId, pending.url),
-    });
-    if (plan.kind === "none") return null;
+    const plan = this.#planFor(s.tabId, pending.url, pending.username, pending.password);
+    if (plan.kind === "none") {
+      // saved meanwhile (a sync): the banner closes, and no later page load reopens it
+      this.#tabs.dropPending(s.tabId, pending);
+      return null;
+    }
     const name =
-      plan.kind === "save" ? null : (items.find((i) => i.id === plan.id)?.payload.name ?? null);
+      plan.kind === "save"
+        ? null
+        : (this.#liveItems().find((i) => i.id === plan.id)?.payload.name ?? null);
     return { plan: plan.kind, host: new URL(pending.url).host, name, username: pending.username };
+  }
+
+  #planFor(tabId: number, url: string, username: string | null, password: string) {
+    return planSave({
+      pageUrl: url,
+      username,
+      password,
+      items: this.#liveItems(),
+      draft: this.#draftFor(tabId, url),
+    });
   }
 
   /** The tab's draft, only if it was made on the same site as `url`. */
@@ -504,36 +538,57 @@ export class ExtensionController {
     const snapshot = store?.getSnapshot();
     if (!store || snapshot?.state !== "unlocked") return failure("locked");
     if (!snapshot.online) return failure("server_unreachable");
-    const draft = await createDraft(store, {
-      url: s.url,
-      username: this.#tabs.firstStep(s.tabId, site(s.url)),
-      password,
-    });
-    if (!draft.ok) return failure(draft.error);
-    // a lock or close while the draft was being written: the draft stays on the server, but
-    // nothing goes into the cleared tab memory or the page
-    if (store !== this.#store || store.getSnapshot().state !== "unlocked") return failure("locked");
-    if (!this.#tabs.session(s.nonce, s.tabId)) return failure("inline_expired");
-    this.#tabs.setDraft(s.tabId, { id: draft.id, password, site: site(s.url) });
+    // a retry after a failed fill: the draft with this password is already on the server
+    const known = this.#tabs.draft(s.tabId);
+    if (known?.password !== password || known.site !== site(s.url)) {
+      const draft = await createDraft(store, {
+        url: s.url,
+        username: this.#tabs.firstStep(s.tabId, site(s.url)),
+        password,
+      });
+      if (!draft.ok) return failure(draft.error);
+      // a lock or close while the draft was being written: the draft stays on the server, but
+      // nothing goes into the cleared tab memory or the page
+      if (store !== this.#store || store.getSnapshot().state !== "unlocked") {
+        return failure("locked");
+      }
+      if (!this.#tabs.session(s.nonce, s.tabId)) return failure("inline_expired");
+      this.#tabs.setDraft(s.tabId, { id: draft.id, password, site: site(s.url) });
+    }
     return this.#closeOnSuccess(
       s,
       await this.#ports.fillGenerated(s.tabId, s.documentId, s.origin, password),
     );
   }
 
-  /** A failed write keeps the pending submit so the banner can retry. */
+  /**
+   * The banner's own pending submit is written, however long the banner has been open. A failed
+   * write keeps it so the banner can retry; while one write runs, any decision gets its answer.
+   */
   async #inlineSave(s: InlineSession, decision: "confirm" | "dismiss"): Promise<unknown> {
+    const running = this.#saving.get(s.tabId);
+    if (running) return running;
     if (decision === "dismiss") {
-      this.#tabs.takePending(s.tabId);
+      if (s.pending) this.#tabs.dropPending(s.tabId, s.pending);
       this.#close(s);
       return OK;
     }
+    const run = this.#confirmSave(s).finally(() => {
+      if (this.#saving.get(s.tabId) === run) this.#saving.delete(s.tabId);
+    });
+    this.#saving.set(s.tabId, run);
+    return run;
+  }
+
+  async #confirmSave(s: InlineSession): Promise<unknown> {
     const store = this.#store;
-    const pending = this.#tabs.pending(s.tabId);
-    if (!store || !pending || pending.blocked) return failure("locked");
+    const pending = s.pending;
+    if (!pending) return failure("inline_expired");
+    if (pending.blocked === "offline") return failure("server_unreachable");
+    if (!store || pending.blocked) return failure("locked");
     const result = await commitSave(store, pending, this.#draftFor(s.tabId, pending.url));
     if (!result.ok) return failure(result.error);
-    this.#tabs.takePending(s.tabId);
+    this.#tabs.dropPending(s.tabId, pending);
     this.#close(s);
     return OK;
   }
@@ -583,8 +638,10 @@ export class ExtensionController {
       .sync()
       .catch(() => {})
       .finally(() => {
+        // a run superseded by setServer must not start the new store's cooldown
+        if (this.#syncing !== run) return;
+        this.#syncing = null;
         this.#syncedAt = this.#ports.now();
-        if (this.#syncing === run) this.#syncing = null;
       });
     this.#syncing = run;
   }

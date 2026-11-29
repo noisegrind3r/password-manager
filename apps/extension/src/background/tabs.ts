@@ -1,5 +1,8 @@
 import type { InlineKind } from "../shared/messages";
 
+export type PendingSave =
+  | { blocked: false; url: string; username: string | null; password: string; at: number }
+  | { blocked: "locked" | "offline"; at: number };
 export type InlineSession = {
   nonce: string;
   tabId: number;
@@ -9,10 +12,9 @@ export type InlineSession = {
   url: string;
   kind: InlineKind;
   createdAt: number;
+  /** A save banner holds its pending submit for as long as it is open, past the 60 s. */
+  pending?: PendingSave;
 };
-export type PendingSave =
-  | { blocked: false; url: string; username: string | null; password: string; at: number }
-  | { blocked: "locked" | "offline"; at: number };
 export type Draft = { id: string; password: string; site: string; at: number };
 
 const SESSION_TTL = 10 * 60_000;
@@ -42,11 +44,26 @@ export class TabMemory {
     return this.deps.now() - at <= ttl;
   }
 
+  /** Drops every expired entry, so nothing outlives its lifetime just because it is never read. */
+  private sweep(): void {
+    for (const [nonce, s] of this.sessions) {
+      if (!this.fresh(s.createdAt, SESSION_TTL)) this.sessions.delete(nonce);
+    }
+    const expire = <T extends { at: number }>(map: Map<number, T>, ttl: number) => {
+      for (const [tabId, entry] of map) if (!this.fresh(entry.at, ttl)) map.delete(tabId);
+    };
+    expire(this.pendings, PENDING_TTL);
+    expire(this.firstSteps, FIRST_STEP_TTL);
+    expire(this.lastFilleds, LAST_FILLED_TTL);
+    expire(this.drafts, DRAFT_TTL);
+  }
+
   openSession(s: Omit<InlineSession, "nonce" | "createdAt">): {
     session: InlineSession;
     replaced: InlineSession | null;
   } {
     if (s.kind === "save" && s.frameId !== 0) throw new Error("save outside top frame");
+    this.sweep();
     let replaced: InlineSession | null = null;
     for (const [nonce, old] of this.sessions) {
       if (old.tabId === s.tabId && old.frameId === s.frameId) {
@@ -76,6 +93,7 @@ export class TabMemory {
   }
 
   setPending(tabId: number, pending: PendingSave): void {
+    this.sweep();
     this.pendings.set(tabId, pending);
   }
   pending(tabId: number): PendingSave | null {
@@ -92,8 +110,13 @@ export class TabMemory {
     this.pendings.delete(tabId);
     return p;
   }
+  /** Removes the tab's pending submit only if it is still `pending` (not a newer one). */
+  dropPending(tabId: number, pending: PendingSave): void {
+    if (this.pendings.get(tabId) === pending) this.pendings.delete(tabId);
+  }
 
   setFirstStep(tabId: number, site: string, username: string): void {
+    this.sweep();
     this.firstSteps.set(tabId, { site, username, at: this.deps.now() });
   }
   firstStep(tabId: number, site: string): string | null {
@@ -107,6 +130,7 @@ export class TabMemory {
   }
 
   setLastFilled(tabId: number, id: string): void {
+    this.sweep();
     this.lastFilleds.set(tabId, { id, at: this.deps.now() });
   }
   lastFilled(tabId: number): string | null {
@@ -120,6 +144,7 @@ export class TabMemory {
   }
 
   setDraft(tabId: number, draft: Omit<Draft, "at">): void {
+    this.sweep();
     this.drafts.set(tabId, { ...draft, at: this.deps.now() });
   }
   draft(tabId: number): Draft | null {

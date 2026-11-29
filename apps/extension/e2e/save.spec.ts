@@ -132,6 +132,52 @@ test("a password change without a username updates the site's only record", asyn
   expect(login).toMatchObject({ username: "alice", history: ["old"] });
 });
 
+test("a change form without autocomplete tokens updates the record with the new password", async ({
+  context,
+  extensionId,
+}) => {
+  const user = await createUserWithLogin({
+    logins: [{ name: "Сайт A", username: "alice", password: "old-plain", uri: SITE }],
+  });
+  await signInViaPopup(context, extensionId, user);
+  const page = await context.newPage();
+  await page.goto(`${SITE}/change-plain.html`);
+  await page.locator("#p1").fill("old-plain");
+  await page.locator("#p2").fill("brand-new-2");
+  await page.locator("#p3").fill("brand-new-2");
+  await page.getByRole("button", { name: "Сменить пароль" }).click();
+  await page.waitForURL(/done=1/);
+  const banner = await inlineFrame(page);
+  await expect(banner.getByText("Обновить пароль для «Сайт A»?")).toBeVisible();
+  await banner.getByRole("button", { name: "Обновить" }).click();
+  await expect.poll(async () => (await serverLogins(user))[0]?.password).toBe("brand-new-2");
+  const [login] = await serverLogins(user);
+  expect(login).toMatchObject({ username: "alice", history: ["old-plain"] });
+});
+
+test("a login with already saved credentials shows no banner at all", async ({
+  context,
+  extensionId,
+}) => {
+  const user = await createUserWithLogin({
+    logins: [{ name: "Сайт A", username: "alice@a.test", password: "known-pw-1", uri: SITE }],
+  });
+  await signInViaPopup(context, extensionId, user);
+  const page = await context.newPage();
+  const mounted: string[] = [];
+  page.on("frameattached", (frame) => mounted.push(frame.url()));
+  page.on("framenavigated", (frame) => {
+    if (frame !== page.mainFrame()) mounted.push(frame.url());
+  });
+  await submitLogin(page, "alice@a.test", "known-pw-1");
+  // the landing page asks for a pending save on load and 1.5 s after the submit
+  await page.waitForTimeout(2500);
+  await page.reload();
+  await page.waitForTimeout(2000);
+  expect(mounted.filter((url) => url.includes("/inline.html"))).toEqual([]);
+  expect(await serverLogins(user)).toHaveLength(1);
+});
+
 test("a submit while locked says it was not saved", async ({ context, extensionId }) => {
   const user = await createUserWithLogin();
   await signInViaPopup(context, extensionId, user);
