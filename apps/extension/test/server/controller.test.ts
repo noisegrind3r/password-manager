@@ -69,6 +69,10 @@ function stubPorts(overrides: Partial<ControllerPorts> = {}) {
     copy: vi.fn(async (_text: string) => {}),
     clipboardDone: vi.fn(async (_seq: number) => {}),
     fill: vi.fn(async () => ({ ok: false as const, error: "not_fillable" as const })),
+    fillGenerated: vi.fn(async () => ({ ok: false as const, error: "not_fillable" as const })),
+    fillOtp: vi.fn(async () => ({ ok: false as const, error: "not_fillable" as const })),
+    toContent: vi.fn(),
+    openPopup: vi.fn(async () => true),
     onUnlockedChange: vi.fn(),
     ...overrides,
   } satisfies ControllerPorts;

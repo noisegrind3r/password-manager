@@ -1,0 +1,344 @@
+import { AuthService, createApiClient, memoryTokenStore, VaultStore } from "@pm/client";
+import { startTestServer, type TestServer } from "@pm/server/testing";
+import type { ItemPayload } from "@pm/vault";
+import { afterEach, beforeEach, describe, expect, inject, test, vi } from "vitest";
+import { type ControllerPorts, ExtensionController } from "../../src/background/controller";
+import { openStorage } from "../../src/background/storage";
+import type { ContentSender } from "../../src/shared/content-messages";
+import { fakeStorageArea } from "../fake-chrome";
+
+const PASSWORD = "correct horse battery staple 1";
+const PAGE = "https://login.a.localhost/signin?next=/inbox";
+const ORIGIN = "https://login.a.localhost";
+const TAB_ID = 7;
+const DRAFT_NAME = "Сгенерированный пароль · login.a.localhost";
+
+type Env = { server: TestServer };
+
+function useServer(): Env {
+  const env = {} as Env;
+  beforeEach(async () => {
+    env.server = await startTestServer({ databaseUrl: inject("databaseUrl") });
+  });
+  afterEach(async () => {
+    await env.server.close();
+  });
+  return env;
+}
+
+function plainClient(server: TestServer) {
+  const tokens = memoryTokenStore();
+  const api = createApiClient({ baseUrl: server.baseUrl, tokenStore: tokens });
+  const auth = new AuthService(api, tokens);
+  const store = new VaultStore({ api, auth, tokens, syncIntervalMs: 0 });
+  return { store, auth };
+}
+
+const login = (username: string, password: string): ItemPayload => ({
+  schemaVersion: 1,
+  type: "login",
+  name: "Mail",
+  favorite: false,
+  login: { username, password, uris: [{ uri: ORIGIN, match: "domain" }] },
+  passwordHistory: [],
+});
+
+/** Registers a user (optionally with one login), signs the plain client out. */
+async function register(server: TestServer, seed?: ItemPayload): Promise<string> {
+  const email = `user-${crypto.randomUUID()}@example.com`;
+  const client = plainClient(server);
+  await client.auth.register(email, PASSWORD, await server.createInvite());
+  const result = await client.store.signIn(email, PASSWORD, { name: "Vitest", type: "web" });
+  if (result.status !== "ok") throw new Error("expected sign-in without 2FA");
+  if (seed) await client.store.createItem(seed);
+  await client.store.signOut();
+  return email;
+}
+
+/** What the server holds, read through a separate client. */
+async function serverItems(server: TestServer, email: string) {
+  const client = plainClient(server);
+  await client.store.signIn(email, PASSWORD, { name: "Vitest", type: "web" });
+  const snapshot = client.store.getSnapshot();
+  if (snapshot.state !== "unlocked") throw new Error("expected unlocked");
+  const items = snapshot.items.flatMap((i) =>
+    i.status === "ok" && i.deletedAt === null && i.payload.type === "login"
+      ? [{ id: i.id, payload: i.payload }]
+      : [],
+  );
+  await client.store.signOut();
+  return items;
+}
+
+function stubPorts(env: { failWrites: boolean }) {
+  return {
+    fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+      if (env.failWrites && init?.method === "POST" && String(input).includes("/items")) {
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      return fetch(input, init);
+    },
+    now: () => Date.now(),
+    activeTab: vi.fn(async () => ({ id: TAB_ID, url: PAGE })),
+    copy: vi.fn(async (_text: string) => {}),
+    clipboardDone: vi.fn(async (_seq: number) => {}),
+    fill: vi.fn(async () => ({ ok: false as const, error: "not_fillable" as const })),
+    fillGenerated: vi.fn(async () => ({ ok: true as const })),
+    fillOtp: vi.fn(async () => ({ ok: true as const })),
+    toContent: vi.fn(),
+    openPopup: vi.fn(async () => true),
+    onUnlockedChange: vi.fn(),
+  } satisfies ControllerPorts;
+}
+
+async function setup(env: Env, email: string | null) {
+  const net = { failWrites: false };
+  const ports = stubPorts(net);
+  const storage = await openStorage({
+    local: fakeStorageArea({ serverUrl: env.server.url }),
+    session: fakeStorageArea(),
+  });
+  const c = await ExtensionController.create(storage, ports);
+  if (email) expect(await c.handle({ type: "signIn", email, password: PASSWORD })).toEqual(OK);
+  return { c, ports, net };
+}
+
+const OK = { ok: true };
+const frame = (frameId = 0, documentId = "DOC-1"): ContentSender => ({
+  tabId: TAB_ID,
+  frameId,
+  documentId,
+  url: PAGE,
+  origin: ORIGIN,
+});
+const fromTab = (id = TAB_ID) => ({ tab: { id } }) as chrome.runtime.MessageSender;
+
+async function open(
+  c: ExtensionController,
+  kind: "login" | "newPassword" | "otp" | "save",
+  f = frame(),
+) {
+  const answer = (await c.handleContent({ type: "openInline", kind }, f)) as {
+    ok: true;
+    nonce: string | null;
+  };
+  expect(answer.ok).toBe(true);
+  return answer.nonce;
+}
+
+async function submitAndConfirm(
+  c: ExtensionController,
+  submitted: { username?: string; password: string; newPassword?: string },
+) {
+  expect(await c.handleContent({ type: "submitted", ...submitted }, frame())).toEqual(OK);
+  expect(await c.handleContent({ type: "pendingSave" }, frame())).toEqual({
+    ok: true,
+    pending: true,
+  });
+  const nonce = await open(c, "save");
+  if (!nonce) throw new Error("expected a save session");
+  const context = await c.handle({ type: "inlineContext", nonce }, fromTab());
+  const answer = await c.handle({ type: "inlineSave", nonce, decision: "confirm" }, fromTab());
+  return { nonce, context, answer };
+}
+
+describe("inline sessions and saving", () => {
+  const env = useServer();
+
+  test("a submit on a new site saves a record named by host with the page URI", async () => {
+    const email = await register(env.server);
+    const { c, ports } = await setup(env, email);
+    const { nonce, context, answer } = await submitAndConfirm(c, {
+      username: " alice ",
+      password: "new-secret",
+    });
+    expect(context).toEqual({
+      ok: true,
+      kind: "save",
+      state: "unlocked",
+      save: { plan: "save", host: "login.a.localhost", name: null, username: "alice" },
+    });
+    expect(JSON.stringify(context)).not.toContain("new-secret");
+    expect(answer).toEqual(OK);
+    expect(ports.toContent).toHaveBeenCalledWith(
+      expect.objectContaining({ nonce, documentId: "DOC-1" }),
+      { type: "closeInline" },
+    );
+    expect(await c.handleContent({ type: "pendingSave" }, frame())).toEqual({
+      ok: true,
+      pending: false,
+    });
+    const items = await serverItems(env.server, email);
+    expect(items).toHaveLength(1);
+    expect(items[0]?.payload).toMatchObject({
+      name: "login.a.localhost",
+      login: {
+        username: "alice",
+        password: "new-secret",
+        uris: [{ uri: "https://login.a.localhost/signin", match: "domain" }],
+      },
+    });
+  });
+
+  test("a new password for a known username updates the record and keeps the old one in history", async () => {
+    const email = await register(env.server, login("alice", "old"));
+    const { c } = await setup(env, email);
+    const { context, answer } = await submitAndConfirm(c, { username: "alice", password: "new" });
+    expect(context).toMatchObject({ save: { plan: "update", name: "Mail" } });
+    expect(answer).toEqual(OK);
+    const items = await serverItems(env.server, email);
+    expect(items).toHaveLength(1);
+    expect(items[0]?.payload).toMatchObject({ login: { password: "new" } });
+    expect(items[0]?.payload.passwordHistory[0]?.password).toBe("old");
+  });
+
+  test("a generated password becomes a draft, and its submit renames it instead of a second record", async () => {
+    const email = await register(env.server);
+    const { c, ports } = await setup(env, email);
+    const nonce = await open(c, "newPassword", frame(3, "DOC-IFRAME"));
+    if (!nonce) throw new Error("expected a session");
+    expect(
+      await c.handle({ type: "inlineUseGenerated", nonce, password: "Gen-pass-123456" }, fromTab()),
+    ).toEqual(OK);
+    expect(ports.fillGenerated).toHaveBeenCalledWith(
+      TAB_ID,
+      "DOC-IFRAME",
+      ORIGIN,
+      "Gen-pass-123456",
+    );
+    expect((await serverItems(env.server, email)).map((i) => i.payload.name)).toEqual([DRAFT_NAME]);
+
+    const { context, answer } = await submitAndConfirm(c, {
+      username: "bob",
+      password: "old-pass",
+      newPassword: "Gen-pass-123456",
+    });
+    expect(context).toMatchObject({ save: { plan: "draft", name: DRAFT_NAME, username: "bob" } });
+    expect(answer).toEqual(OK);
+    const items = await serverItems(env.server, email);
+    expect(items).toHaveLength(1);
+    expect(items[0]?.payload).toMatchObject({
+      name: "login.a.localhost",
+      login: { username: "bob", password: "Gen-pass-123456" },
+    });
+  });
+
+  test("when the draft cannot be created, nothing is filled", async () => {
+    const email = await register(env.server);
+    const { c, ports, net } = await setup(env, email);
+    const nonce = await open(c, "newPassword");
+    if (!nonce) throw new Error("expected a session");
+    net.failWrites = true;
+    expect(
+      await c.handle({ type: "inlineUseGenerated", nonce, password: "Gen-pass-123456" }, fromTab()),
+    ).toEqual({ ok: false, error: "save_failed" });
+    expect(ports.fillGenerated).not.toHaveBeenCalled();
+    net.failWrites = false;
+    expect(await serverItems(env.server, email)).toEqual([]);
+  });
+
+  test("a submit while locked only records that it cannot be saved", async () => {
+    const email = await register(env.server);
+    const { c } = await setup(env, email);
+    expect(await c.handle({ type: "lock" })).toEqual(OK);
+    expect(
+      await c.handleContent({ type: "submitted", username: "alice", password: "pw" }, frame()),
+    ).toEqual(OK);
+    const nonce = await open(c, "save");
+    if (!nonce) throw new Error("expected a save session");
+    expect(await c.handle({ type: "inlineContext", nonce }, fromTab())).toEqual({
+      ok: true,
+      kind: "save",
+      state: "locked",
+      save: { blocked: "locked" },
+    });
+    expect(await c.handle({ type: "inlineSave", nonce, decision: "confirm" }, fromTab())).toEqual({
+      ok: false,
+      error: "locked",
+    });
+    // a list opened while locked still gets a nonce: the content script learns nothing
+    expect(await open(c, "login", frame(2, "DOC-2"))).toEqual(expect.any(String));
+    expect(await serverItems(env.server, email)).toEqual([]);
+  });
+
+  test("a save session needs a pending submit and the top frame", async () => {
+    const email = await register(env.server);
+    const { c } = await setup(env, email);
+    expect(await open(c, "save")).toBeNull();
+    await c.handleContent({ type: "submitted", password: "pw" }, frame());
+    expect(await open(c, "save", frame(4, "DOC-4"))).toBeNull();
+    expect(await open(c, "save")).toEqual(expect.any(String));
+  });
+
+  test("a nonce is accepted only from its own tab", async () => {
+    const email = await register(env.server, login("alice", "pw"));
+    const { c } = await setup(env, email);
+    const nonce = await open(c, "login");
+    if (!nonce) throw new Error("expected a session");
+    expect(await c.handle({ type: "inlineContext", nonce }, fromTab(8))).toEqual({
+      ok: false,
+      error: "inline_expired",
+    });
+    expect(await c.handle({ type: "inlineContext", nonce })).toEqual({
+      ok: false,
+      error: "inline_expired",
+    });
+    expect(await c.handle({ type: "inlineContext", nonce }, fromTab())).toMatchObject({
+      ok: true,
+      kind: "login",
+      state: "unlocked",
+      online: true,
+      domain: "a.localhost",
+      groups: { thisSite: [{ name: "Mail", username: "alice" }], sameDomain: [] },
+    });
+  });
+
+  test("a fill from the list goes to the session document and closes the list", async () => {
+    const email = await register(env.server, login("alice", "pw"));
+    const { c, ports } = await setup(env, email);
+    const nonce = await open(c, "login", frame(5, "DOC-5"));
+    if (!nonce) throw new Error("expected a session");
+    const context = (await c.handle({ type: "inlineContext", nonce }, fromTab())) as {
+      groups: { thisSite: { id: string }[] };
+    };
+    const id = context.groups.thisSite[0]?.id ?? "";
+    ports.fill.mockResolvedValueOnce({ ok: false, error: "no_fields" } as never);
+    expect(await c.handle({ type: "inlineFill", nonce, id }, fromTab())).toEqual({
+      ok: false,
+      error: "no_fields",
+    });
+    ports.fill.mockResolvedValueOnce({
+      ok: true,
+      filled: ["password"],
+      totpCopied: false,
+    } as never);
+    expect(await c.handle({ type: "inlineFill", nonce, id }, fromTab())).toMatchObject({
+      ok: true,
+    });
+    expect(ports.fill).toHaveBeenLastCalledWith(id, TAB_ID, { documentId: "DOC-5" });
+    expect(await c.handle({ type: "inlineContext", nonce }, fromTab())).toEqual({
+      ok: false,
+      error: "inline_expired",
+    });
+  });
+
+  test("a lock closes every session and sends closeInline to each", async () => {
+    const email = await register(env.server);
+    const { c, ports } = await setup(env, email);
+    const a = await open(c, "login", frame(0, "DOC-A"));
+    const b = await open(c, "otp", frame(6, "DOC-B"));
+    expect(await c.handle({ type: "lock" })).toEqual(OK);
+    for (const [nonce, documentId] of [
+      [a, "DOC-A"],
+      [b, "DOC-B"],
+    ] as const) {
+      expect(ports.toContent).toHaveBeenCalledWith(expect.objectContaining({ nonce, documentId }), {
+        type: "closeInline",
+      });
+      expect(await c.handle({ type: "inlineContext", nonce: nonce ?? "" }, fromTab())).toEqual({
+        ok: false,
+        error: "inline_expired",
+      });
+    }
+  });
+});

@@ -7,11 +7,23 @@ import {
   VaultStore,
 } from "@pm/client";
 import { type AccountKeys, fromBase64, toBase64, wipe } from "@pm/crypto";
-import { type ItemPayload, matchItems, parseTotpSecret, totpNow } from "@pm/vault";
+import {
+  type ItemPayload,
+  type Match,
+  matchItems,
+  parseTotpSecret,
+  planSave,
+  sameUsername,
+  siteOf,
+  totpNow,
+} from "@pm/vault";
 import { z } from "zod";
-import type { ErrorCode, Failure, Request } from "../shared/messages";
+import type { ContentRequest, ContentSender, ToContent } from "../shared/content-messages";
+import type { ErrorCode, Failure, InlineKind, Request } from "../shared/messages";
 import { toErrorCode } from "./errors";
+import { commitSave, createDraft } from "./save";
 import type { ExtensionStorage, StoredKeys } from "./storage";
+import { type InlineSession, randomNonce, TabMemory } from "./tabs";
 
 export type ListItem = {
   id: string;
@@ -52,10 +64,62 @@ export type ControllerPorts = {
   copy(text: string): Promise<void>;
   /** The offscreen clipboard has cleared itself; close its document. */
   clipboardDone(seq: number): Promise<void>;
-  fill(itemId: string, tabId: number): Promise<FillOutcome>;
+  /** With `target`, only that document of the tab is filled (inline sessions). */
+  fill(itemId: string, tabId: number, target?: { documentId: string }): Promise<FillOutcome>;
+  fillGenerated(
+    tabId: number,
+    documentId: string,
+    origin: string,
+    password: string,
+  ): Promise<{ ok: true } | Failure>;
+  fillOtp(
+    itemId: string,
+    tabId: number,
+    documentId: string,
+    origin: string,
+  ): Promise<{ ok: true } | Failure>;
   /** schedule.ts */
   onUnlockedChange(unlocked: boolean, lockTimeoutMinutes: number | null): void;
+  /** A command to the content script of one frame and document; failures are ignored. */
+  toContent(
+    target: { tabId: number; frameId: number; documentId: string },
+    message: ToContent,
+  ): void;
+  /** chrome.action.openPopup(); false if Chrome refused. */
+  openPopup(): Promise<boolean>;
 };
+export type InlineRow = { id: string; name: string; username: string | null };
+export type InlineContext =
+  | { ok: true; kind: InlineKind; state: "setup" | "signed-out" | "locked" }
+  | {
+      ok: true;
+      kind: "login" | "newPassword";
+      state: "unlocked";
+      online: boolean;
+      domain: string | null;
+      groups: { thisSite: InlineRow[]; sameDomain: InlineRow[] };
+    }
+  | {
+      ok: true;
+      kind: "otp";
+      state: "unlocked";
+      codes: (InlineRow & { code: string; secondsRemaining: number })[];
+    }
+  | {
+      ok: true;
+      kind: "save";
+      state: "unlocked" | "locked" | "signed-out" | "setup";
+      save:
+        | {
+            plan: "save" | "update" | "draft";
+            host: string;
+            name: string | null;
+            username: string | null;
+          }
+        | { blocked: "locked" | "offline" }
+        | null;
+    };
+type InlineRequest = Extract<Request, { nonce: string }>;
 export type Credentials = {
   username: string | null;
   password: string | null;
@@ -75,6 +139,7 @@ const API_TIMEOUT_MS = 8000;
 const SYNC_COOLDOWN_MS = 3000;
 const Health = z.object({ status: z.literal("ok") });
 const OK = { ok: true } as const;
+const CLOSE: ToContent = { type: "closeInline" };
 const failure = (error: ErrorCode): Failure => ({ ok: false, error });
 
 /**
@@ -94,10 +159,13 @@ export class ExtensionController {
   #syncedAt = Number.NEGATIVE_INFINITY;
   /** Storage and schedule side effects of store transitions, in transition order. */
   #effects: Promise<void> = Promise.resolve();
+  /** Inline sessions and per-tab memory; dropped whenever the vault leaves `unlocked`. */
+  readonly #tabs: TabMemory;
 
   private constructor(storage: ExtensionStorage, ports: ControllerPorts) {
     this.#storage = storage;
     this.#ports = ports;
+    this.#tabs = new TabMemory({ now: ports.now, nonce: randomNonce });
   }
 
   /** Builds the store for the saved server and resumes from parked keys if possible. */
@@ -120,14 +188,80 @@ export class ExtensionController {
     return this.#store;
   }
 
-  async handle(request: Request): Promise<unknown> {
+  /** Requests from the extension's own pages; `inline*` ones are bound to the sender's tab. */
+  async handle(request: Request, sender?: chrome.runtime.MessageSender): Promise<unknown> {
     try {
+      if ("nonce" in request) return await this.#inline(request, sender?.tab?.id);
       return await this.#dispatch(request);
     } catch (error) {
       return failure(toErrorCode(error));
     } finally {
       await this.#effects;
     }
+  }
+
+  /**
+   * Messages from content scripts on web pages. Replies carry only a nonce or null, `pending`,
+   * or `ok`: nothing about the vault, not even whether it is locked.
+   */
+  async handleContent(request: ContentRequest, sender: ContentSender): Promise<unknown> {
+    const { tabId } = sender;
+    switch (request.type) {
+      case "openInline": {
+        if (request.kind === "save" && (sender.frameId !== 0 || !this.#tabs.pending(tabId))) {
+          return { ok: true, nonce: null };
+        }
+        const { session, replaced } = this.#tabs.openSession({
+          tabId,
+          frameId: sender.frameId,
+          documentId: sender.documentId,
+          origin: sender.origin,
+          url: sender.url,
+          kind: request.kind,
+        });
+        if (replaced) this.#ports.toContent(replaced, CLOSE);
+        return { ok: true, nonce: session.nonce };
+      }
+      case "submitted": {
+        const password = request.newPassword ?? request.password;
+        const username =
+          request.username?.trim() || this.#tabs.firstStep(tabId, site(sender.url)) || null;
+        const snapshot = this.#store?.getSnapshot();
+        const at = this.#ports.now();
+        if (snapshot?.state !== "unlocked") {
+          this.#tabs.setPending(tabId, { blocked: "locked", at });
+        } else if (!snapshot.online) {
+          this.#tabs.setPending(tabId, { blocked: "offline", at });
+        } else {
+          this.#tabs.setPending(tabId, { blocked: false, url: sender.url, username, password, at });
+        }
+        return OK;
+      }
+      case "firstStep":
+        this.#tabs.setFirstStep(tabId, site(sender.url), request.username.trim());
+        return OK;
+      case "pendingSave":
+        return { ok: true, pending: this.#tabs.pending(tabId) !== null };
+    }
+  }
+
+  /** chrome.tabs.onRemoved: the tab's memory goes, its sessions are closed. */
+  forgetTab(tabId: number): void {
+    for (const s of this.#tabs.forgetTab(tabId)) this.#ports.toContent(s, CLOSE);
+  }
+
+  /** For fill.ts: the first-step username of the tab, if it was given on this page's site. */
+  preferredUsername(tabId: number, url: string): string | null {
+    try {
+      return this.#tabs.firstStep(tabId, site(url));
+    } catch {
+      return null;
+    }
+  }
+
+  /** For fill.ts: remembers the filled record for the tab's code field. */
+  onFilled(tabId: number, itemId: string): void {
+    this.#tabs.setLastFilled(tabId, itemId);
   }
 
   /** Idle or screen lock: only an open vault is locked; a pending sign-in is left alone. */
@@ -163,7 +297,7 @@ export class ExtensionController {
 
   // --- requests -----------------------------------------------------------------------------
 
-  async #dispatch(request: Request): Promise<unknown> {
+  async #dispatch(request: Exclude<Request, InlineRequest>): Promise<unknown> {
     switch (request.type) {
       case "ping":
         return OK; // keeps the worker (and its pending sign-in) alive; no side effects
@@ -231,6 +365,171 @@ export class ExtensionController {
         await this.#ports.clipboardDone(request.seq);
         return OK;
     }
+  }
+
+  // --- inline iframe ------------------------------------------------------------------------
+
+  /** Every fill goes to the session's own document; the session is closed after a success. */
+  async #inline(request: InlineRequest, senderTabId: number | undefined): Promise<unknown> {
+    const s = this.#tabs.session(request.nonce, senderTabId);
+    if (!s) return failure("inline_expired");
+    switch (request.type) {
+      case "inlineContext":
+        return this.#inlineContext(s);
+      case "inlineFill":
+        return this.#closeOnSuccess(
+          s,
+          await this.#ports.fill(request.id, s.tabId, { documentId: s.documentId }),
+        );
+      case "inlineOtp":
+        return this.#closeOnSuccess(
+          s,
+          await this.#ports.fillOtp(request.id, s.tabId, s.documentId, s.origin),
+        );
+      case "inlineUseGenerated":
+        return this.#inlineUseGenerated(s, request.password);
+      case "inlineSave":
+        return this.#inlineSave(s, request.decision);
+      case "inlineClose":
+        this.#close(s);
+        return OK;
+      case "inlineUnlock":
+        return { ok: true, opened: await this.#ports.openPopup() };
+      case "inlineResize":
+        this.#ports.toContent(s, { type: "resizeInline", height: request.height });
+        return OK;
+    }
+  }
+
+  #close(s: InlineSession): void {
+    this.#tabs.closeSession(s.nonce);
+    this.#ports.toContent(s, CLOSE);
+  }
+
+  #closeOnSuccess<T extends { ok: boolean }>(s: InlineSession, outcome: T): T {
+    if (outcome.ok) this.#close(s);
+    return outcome;
+  }
+
+  async #inlineContext(s: InlineSession): Promise<InlineContext> {
+    const snapshot = this.#store?.getSnapshot();
+    const state: "setup" | "signed-out" | "locked" | "unlocked" =
+      !snapshot || this.#storage.serverUrl() === null ? "setup" : snapshot.state;
+    if (s.kind === "save") return { ok: true, kind: "save", state, save: this.#savePrompt(s) };
+    if (state !== "unlocked") return { ok: true, kind: s.kind, state };
+    const online = snapshot?.state === "unlocked" && snapshot.online;
+    const live = this.#liveItems();
+    const found = matchItems(s.url, live);
+    const rows = new Map(live.map((item) => [item.id, inlineRow(item)]));
+    const toRows = (matches: Match[]) =>
+      matches.map((m) => rows.get(m.id)).filter((r): r is InlineRow => r !== undefined);
+
+    if (s.kind === "otp") {
+      const secrets = new Map<string, string>();
+      for (const item of live) {
+        if (item.payload.type === "login" && item.payload.login.totp) {
+          secrets.set(item.id, item.payload.login.totp);
+        }
+      }
+      const candidates = toRows([...found.thisSite, ...found.sameDomain]).filter((r) =>
+        secrets.has(r.id),
+      );
+      const last = this.#tabs.lastFilled(s.tabId);
+      const ordered = [
+        ...candidates.filter((r) => r.id === last),
+        ...candidates.filter((r) => r.id !== last),
+      ];
+      const now = this.#ports.now();
+      const codes: (InlineRow & { code: string; secondsRemaining: number })[] = [];
+      for (const row of ordered) {
+        try {
+          const secret = parseTotpSecret(secrets.get(row.id) ?? "");
+          codes.push({ ...row, ...(await totpNow(secret, now)) });
+        } catch {
+          // a malformed secret is left out of the list
+        }
+      }
+      return { ok: true, kind: "otp", state: "unlocked", codes };
+    }
+
+    const preferred = this.#tabs.firstStep(s.tabId, site(s.url));
+    const firstStepFirst = (list: InlineRow[]) => [
+      ...list.filter((r) => sameUsername(r.username, preferred)),
+      ...list.filter((r) => !sameUsername(r.username, preferred)),
+    ];
+    return {
+      ok: true,
+      kind: s.kind,
+      state: "unlocked",
+      online,
+      domain: found.domain,
+      groups: {
+        thisSite: firstStepFirst(toRows(found.thisSite)),
+        sameDomain: firstStepFirst(toRows(found.sameDomain)),
+      },
+    };
+  }
+
+  /** What the save banner offers for the tab's pending submit. Never the password itself. */
+  #savePrompt(s: InlineSession): Extract<InlineContext, { kind: "save" }>["save"] {
+    const pending = this.#tabs.pending(s.tabId);
+    if (!pending) return null;
+    if (pending.blocked) return { blocked: pending.blocked };
+    if (this.#store?.getSnapshot().state !== "unlocked") return { blocked: "locked" };
+    const items = this.#liveItems();
+    const plan = planSave({
+      pageUrl: pending.url,
+      username: pending.username,
+      password: pending.password,
+      items,
+      draft: this.#draftFor(s.tabId, pending.url),
+    });
+    if (plan.kind === "none") return null;
+    const name =
+      plan.kind === "save" ? null : (items.find((i) => i.id === plan.id)?.payload.name ?? null);
+    return { plan: plan.kind, host: new URL(pending.url).host, name, username: pending.username };
+  }
+
+  /** The tab's draft, only if it was made on the same site as `url`. */
+  #draftFor(tabId: number, url: string): { id: string; password: string } | null {
+    const draft = this.#tabs.draft(tabId);
+    return draft && draft.site === site(url) ? { id: draft.id, password: draft.password } : null;
+  }
+
+  /** The draft record is created first; the password is filled only after it is on the server. */
+  async #inlineUseGenerated(s: InlineSession, password: string): Promise<unknown> {
+    const store = this.#store;
+    const snapshot = store?.getSnapshot();
+    if (!store || snapshot?.state !== "unlocked") return failure("locked");
+    if (!snapshot.online) return failure("server_unreachable");
+    const draft = await createDraft(store, {
+      url: s.url,
+      username: this.#tabs.firstStep(s.tabId, site(s.url)),
+      password,
+    });
+    if (!draft.ok) return failure(draft.error);
+    this.#tabs.setDraft(s.tabId, { id: draft.id, password, site: site(s.url) });
+    return this.#closeOnSuccess(
+      s,
+      await this.#ports.fillGenerated(s.tabId, s.documentId, s.origin, password),
+    );
+  }
+
+  /** A failed write keeps the pending submit so the banner can retry. */
+  async #inlineSave(s: InlineSession, decision: "confirm" | "dismiss"): Promise<unknown> {
+    if (decision === "dismiss") {
+      this.#tabs.takePending(s.tabId);
+      this.#close(s);
+      return OK;
+    }
+    const store = this.#store;
+    const pending = this.#tabs.pending(s.tabId);
+    if (!store || !pending || pending.blocked) return failure("locked");
+    const result = await commitSave(store, pending, this.#draftFor(s.tabId, pending.url));
+    if (!result.ok) return failure(result.error);
+    this.#tabs.takePending(s.tabId);
+    this.#close(s);
+    return OK;
   }
 
   async #state(tabId: number | undefined): Promise<PopupState> {
@@ -402,6 +701,10 @@ export class ExtensionController {
     }
     if (previous === snapshot.state) return;
     this.#lastMinutes = null;
+    if (previous === "unlocked") {
+      // lock or sign-out: every list and banner closes, the tab memory is forgotten
+      for (const s of this.#tabs.clear()) this.#ports.toContent(s, CLOSE);
+    }
     this.#effect(async () => {
       await this.#storage.clearKeys().catch(() => {});
       // skipped if a new sign-in (or another store) took over before this ran
@@ -464,6 +767,20 @@ function listItem(item: LiveItem): ListItem {
     hasPassword: Boolean(login?.password),
     hasTotp: Boolean(login?.totp),
   };
+}
+
+function inlineRow(item: LiveItem): InlineRow {
+  const { payload } = item;
+  return {
+    id: item.id,
+    name: payload.name,
+    username: (payload.type === "login" && payload.login.username) || null,
+  };
+}
+
+/** The eTLD+1 the tab memory keys first-step usernames and drafts by. */
+function site(url: string): string {
+  return siteOf(new URL(url));
 }
 
 function isWebUrl(url: string): boolean {

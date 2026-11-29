@@ -64,6 +64,7 @@ export const ru = {
   "options.lockTimeout": "Автоблокировка через {minutes} мин",
   "options.lockTimeoutCapped": "Chrome ограничивает автоблокировку расширения 4 часами",
   "options.lockTimeoutEdit": "Изменить в веб-хранилище",
+  "draft.name": "Сгенерированный пароль · {host}",
   "error.forbidden": "Действие запрещено",
   "error.network": "Не удалось подключиться к серверу",
   "error.server_unreachable": "Сервер не отвечает по этому адресу",

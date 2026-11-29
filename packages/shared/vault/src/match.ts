@@ -26,7 +26,7 @@ export function parseItemUri(uri: string): URL | null {
 }
 
 /** eTLD+1; for IP addresses and single-label hosts (localhost) the host itself. */
-function siteOf(url: URL): string {
+export function siteOf(url: URL): string {
   const parsed = parse(url.hostname, { allowPrivateDomains: true });
   if (parsed.isIp) return url.hostname;
   return parsed.domain ?? url.hostname;

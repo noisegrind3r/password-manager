@@ -26,8 +26,25 @@ const ports: ControllerPorts = {
   activeTab,
   copy: (text) => clipboard.copy(text),
   clipboardDone: (seq) => clipboard.done(seq),
-  fill: async (itemId, tabId) => (await filler()).fill(itemId, tabId),
+  fill: async (itemId, tabId, target) => (await filler()).fill(itemId, tabId, target),
+  fillGenerated: async (tabId, documentId, origin, password) =>
+    (await filler()).fillGenerated(tabId, documentId, origin, password),
+  fillOtp: async (itemId, tabId, documentId, origin) =>
+    (await filler()).fillOtp(itemId, tabId, documentId, origin),
   onUnlockedChange: createSchedule(chrome),
+  toContent: (target, message) => {
+    chrome.tabs
+      .sendMessage(target.tabId, message, {
+        frameId: target.frameId,
+        documentId: target.documentId,
+      })
+      .catch(() => {});
+  },
+  openPopup: () =>
+    chrome.action.openPopup().then(
+      () => true,
+      () => false,
+    ),
 };
 
 async function boot(): Promise<ExtensionController> {
@@ -61,6 +78,8 @@ async function filler() {
     controller,
     copy: ports.copy,
     now: ports.now,
+    preferredUsername: (tabId, url) => controller.preferredUsername(tabId, url),
+    onFilled: (tabId, itemId) => controller.onFilled(tabId, itemId),
   });
 }
 
@@ -86,6 +105,12 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     getReady()
       .then((controller) => controller.sync())
       .catch(() => {});
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  getReady()
+    .then((controller) => controller.forgetTab(tabId))
+    .catch(() => {});
 });
 
 chrome.commands.onCommand.addListener((command) => {

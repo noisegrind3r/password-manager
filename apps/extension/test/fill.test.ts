@@ -78,6 +78,7 @@ describe("createFiller.fill", () => {
     let call = 0;
     const injections: Record<string, unknown>[] = [];
     const copy = vi.fn(async (_text: string) => {});
+    const onFilled = vi.fn((_tabId: number, _itemId: string) => {});
     const filler = createFiller({
       chrome: {
         tabs: {
@@ -99,8 +100,10 @@ describe("createFiller.fill", () => {
       },
       copy,
       now: () => Date.parse("2026-06-01T12:00:00Z"),
+      preferredUsername: () => null,
+      onFilled,
     });
-    return { filler, injections, copy };
+    return { filler, injections, copy, onFilled };
   }
 
   test("injects, scouts, fills only the chosen frame and copies the TOTP code", async () => {
@@ -180,14 +183,14 @@ describe("createFiller.fill", () => {
 });
 
 describe("createFiller manual fill and hotkey", () => {
-  const login = (id: string, name: string, uri: string, match = "domain") => ({
+  const login = (id: string, name: string, uri: string, match = "domain", username = "u") => ({
     id,
     payload: {
       schemaVersion: 1,
       type: "login",
       name,
       favorite: false,
-      login: { username: "u", password: "p", totp: "", uris: [{ uri, match }] },
+      login: { username, password: "p", totp: "", uris: [{ uri, match }] },
       passwordHistory: [],
     } as unknown as ItemPayload,
   });
@@ -197,6 +200,7 @@ describe("createFiller manual fill and hotkey", () => {
     items: { id: string; payload: ItemPayload }[];
     tabUrl: string;
     fields?: boolean;
+    preferred?: string;
   }) {
     const openPopup = vi.fn(async () => {});
     const executeScript = vi.fn(async (inj: Record<string, unknown>) => {
@@ -228,13 +232,20 @@ describe("createFiller manual fill and hotkey", () => {
         credentials: (id) => {
           const p = opts.items.find((i) => i.id === id)?.payload;
           if (p?.type !== "login") return null;
-          return { username: "u", password: "p", totp: null, uris: p.login.uris };
+          return {
+            username: p.login.username ?? null,
+            password: "p",
+            totp: null,
+            uris: p.login.uris,
+          };
         },
         items: () => opts.items,
         store: { getSnapshot: () => ({ state: opts.unlocked ? "unlocked" : "locked" }) },
       },
       copy: async () => {},
       now: () => 0,
+      preferredUsername: () => opts.preferred ?? null,
+      onFilled: () => {},
     });
     return { filler, openPopup, executeScript };
   }
@@ -290,5 +301,158 @@ describe("createFiller manual fill and hotkey", () => {
       tabUrl: "https://a.test/",
     });
     expect(await never.filler.fill("1", 3)).toEqual({ ok: false, error: "origin_mismatch" });
+  });
+  test("the hotkey fills the record with the first-step username among several", async () => {
+    const t = build({
+      unlocked: true,
+      items: [
+        login("1", "A", "https://a.test", "domain", "alice"),
+        login("2", "B", "https://a.test", "domain", "Bob"),
+      ],
+      tabUrl: "https://a.test/",
+      preferred: "bob",
+    });
+    await t.filler.fillActiveTab();
+    expect(t.openPopup).not.toHaveBeenCalled();
+    const insert = t.executeScript.mock.calls.find(([inj]) => "args" in inj)?.[0];
+    expect(insert?.args).toEqual([expect.anything(), { username: "Bob", password: "p" }]);
+  });
+});
+
+describe("fill pinned to a document, generated passwords and codes", () => {
+  const ORIGIN = "https://login.a.localhost";
+  const creds = {
+    username: "alice",
+    password: "pw",
+    totp: "JBSWY3DPEHPK3PXP",
+    uris: [{ uri: ORIGIN, match: "domain" as const }],
+  };
+  const payload = {
+    schemaVersion: 1,
+    type: "login",
+    name: "Mail",
+    favorite: false,
+    login: creds,
+    passwordHistory: [],
+  } as unknown as ItemPayload;
+  const scoutResult = (
+    frameId: number,
+    documentId: string,
+    origin = ORIGIN,
+    hasPassword = true,
+  ) => ({
+    frameId,
+    documentId,
+    result: { origin, pathname: "/", hasUsername: true, hasPassword },
+  });
+
+  function setup(opts: { scouted?: unknown[]; insert?: unknown }) {
+    const injections: Record<string, unknown>[] = [];
+    const onFilled = vi.fn((_tabId: number, _itemId: string) => {});
+    const executeScript = vi.fn(async (inj: Record<string, unknown>) => {
+      injections.push(inj);
+      if ("files" in inj) return [];
+      if ("args" in inj) return [{ frameId: 0, result: opts.insert }];
+      return opts.scouted ?? [];
+    });
+    const filler = createFiller({
+      chrome: {
+        tabs: { get: async () => ({ url: `${ORIGIN}/signin` }), query: async () => [] },
+        scripting: { executeScript },
+        action: { openPopup: async () => {} },
+      } as unknown as FillerApi,
+      controller: {
+        credentials: (id) => (id === "1" ? creds : null),
+        items: () => [{ id: "1", payload }],
+        store: null,
+      },
+      copy: async () => {},
+      now: () => Date.parse("2026-06-01T12:00:00Z"),
+      preferredUsername: () => null,
+      onFilled,
+    });
+    const inserts = () => injections.filter((i) => "args" in i);
+    return { filler, injections, inserts, onFilled };
+  }
+
+  test("with a target, a better frame in another document is ignored", async () => {
+    const t = setup({
+      scouted: [scoutResult(0, "TOP"), scoutResult(4, "SESSION", ORIGIN, false)],
+      insert: { filled: ["username"] },
+    });
+    expect(await t.filler.fill("1", 5, { documentId: "SESSION" })).toMatchObject({ ok: true });
+    expect(t.inserts()[0]?.target).toEqual({ tabId: 5, documentIds: ["SESSION"] });
+    expect(t.onFilled).toHaveBeenCalledWith(5, "1");
+  });
+
+  test("a target document without fields is no_fields", async () => {
+    const noFields = setup({
+      scouted: [
+        scoutResult(0, "TOP"),
+        {
+          frameId: 4,
+          documentId: "SESSION",
+          result: { origin: ORIGIN, pathname: "/", hasUsername: false, hasPassword: false },
+        },
+      ],
+    });
+    expect(await noFields.filler.fill("1", 5, { documentId: "SESSION" })).toEqual({
+      ok: false,
+      error: "no_fields",
+    });
+    expect(noFields.inserts()).toEqual([]);
+  });
+
+  test("a stale session document never receives the fill (OLD vs NEW)", async () => {
+    const t = setup({ scouted: [scoutResult(0, "NEW")], insert: { filled: ["password"] } });
+    expect(await t.filler.fill("1", 5, { documentId: "OLD" })).toEqual({
+      ok: false,
+      error: "no_fields",
+    });
+    expect(t.inserts()).toEqual([]);
+    expect(t.onFilled).not.toHaveBeenCalled();
+  });
+
+  test("onFilled is not called after a failed insert", async () => {
+    const t = setup({ scouted: [scoutResult(0, "D")], insert: { filled: [] } });
+    expect(await t.filler.fill("1", 5)).toEqual({ ok: false, error: "no_fields" });
+    expect(t.onFilled).not.toHaveBeenCalled();
+  });
+
+  test("fillGenerated injects into the session document only", async () => {
+    const t = setup({ insert: { filled: 2 } });
+    expect(await t.filler.fillGenerated(5, "D", ORIGIN, "Gen-pass-1")).toEqual({ ok: true });
+    expect(t.injections[0]).toMatchObject({
+      files: ["page.js"],
+      target: { tabId: 5, documentIds: ["D"] },
+    });
+    expect(t.inserts()[0]?.target).toEqual({ tabId: 5, documentIds: ["D"] });
+    expect(t.inserts()[0]?.args).toEqual([{ origin: ORIGIN }, "Gen-pass-1"]);
+    const none = setup({ insert: { filled: 0 } });
+    expect(await none.filler.fillGenerated(5, "D", ORIGIN, "x")).toEqual({
+      ok: false,
+      error: "no_fields",
+    });
+  });
+
+  test("fillOtp inserts the current code into the session document", async () => {
+    const t = setup({ insert: { filled: true } });
+    expect(await t.filler.fillOtp("1", 5, "D", ORIGIN)).toEqual({ ok: true });
+    expect(t.inserts()[0]?.target).toEqual({ tabId: 5, documentIds: ["D"] });
+    expect(t.inserts()[0]?.args).toEqual([{ origin: ORIGIN }, expect.stringMatching(/^\d{6}$/)]);
+    const none = setup({ insert: { filled: false } });
+    expect(await none.filler.fillOtp("1", 5, "D", ORIGIN)).toEqual({
+      ok: false,
+      error: "no_fields",
+    });
+  });
+
+  test("fillOtp refuses a frame of another origin and never injects the code", async () => {
+    const t = setup({ insert: { filled: true } });
+    expect(await t.filler.fillOtp("1", 5, "D", "https://evil.example")).toEqual({
+      ok: false,
+      error: "origin_mismatch",
+    });
+    expect(t.injections).toEqual([]);
   });
 });

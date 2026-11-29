@@ -1,5 +1,6 @@
 import {
   ApiError,
+  ConflictError,
   NetworkError,
   NotLockedError,
   VaultLockedError,
@@ -20,6 +21,7 @@ const API_CODES: Partial<Record<ApiError["code"], ErrorCode>> = {
 export function toErrorCode(error: unknown): ErrorCode {
   if (error instanceof WrongPasswordError) return "wrong_password";
   if (error instanceof NetworkError) return "network";
+  if (error instanceof ConflictError) return "conflict";
   if (error instanceof VaultLockedError || error instanceof NotLockedError) return "locked";
   if (error instanceof ApiError) return API_CODES[error.code] ?? "unknown";
   return "unknown";
