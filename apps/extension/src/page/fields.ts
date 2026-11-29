@@ -26,6 +26,9 @@ export function isVisible(el: HTMLInputElement): boolean {
   );
 }
 
+/** An input without a type attribute is a text input. */
+const USERNAME_INPUTS = "input:not([type]), input[type=text], input[type=email], input[type=tel]";
+
 function tokens(el: HTMLInputElement): string[] {
   return el.autocomplete.toLowerCase().split(/\s+/).filter(Boolean);
 }
@@ -49,13 +52,13 @@ export function findFields(doc: Document): {
   const passwords = inputs(doc, "input[type=password]");
   const password = passwords.find((el) => tokens(el).includes("current-password")) ?? passwords[0];
   if (!password) {
-    const username = hinted(doc) ?? inputs(doc, "input[type=email]")[0] ?? null;
+    const username = hinted(doc) ?? inputs(doc, USERNAME_INPUTS)[0] ?? null;
     return { username, password: null };
   }
   const scope: ParentNode = password.form ?? doc;
   let username = hinted(scope);
   if (!username) {
-    const candidates = inputs(doc, "input[type=text], input[type=email]");
+    const candidates = inputs(doc, USERNAME_INPUTS);
     for (const el of candidates) {
       if (el.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING) username = el;
     }

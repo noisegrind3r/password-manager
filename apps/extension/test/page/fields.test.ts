@@ -31,6 +31,12 @@ describe("findFields", () => {
     expect(f.password?.id).toBe("cur");
     expect(f.username?.id).toBe("name");
   });
+  test("an input without a type attribute is the username when nothing hints at it", () => {
+    document.body.innerHTML = `<input id="l" name="login"><input id="p" type="password">`;
+    const f = findFields(document);
+    expect(f.username?.id).toBe("l");
+    expect(f.password?.id).toBe("p");
+  });
   test("a username-only step finds the email field", () => {
     document.body.innerHTML = `<input id="e" type="email">`;
     expect(findFields(document)).toEqual({
