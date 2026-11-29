@@ -10,22 +10,24 @@ type SignInReply = { ok: true; twoFactor?: TwoFactorChallenge } | Failure;
 
 export function SignIn({
   serverUrl,
-  onSignedIn,
+  error,
+  onDone,
   onTwoFactor,
 }: {
   serverUrl: string;
-  onSignedIn: () => void;
+  /** The last failed attempt, kept by the app across the state reload. */
+  error: ErrorCode | null;
+  /** Every attempt ends here, failed or not, so the app reloads the state. */
+  onDone: (failed?: ErrorCode) => void;
   onTwoFactor: (challenge: TwoFactorChallenge) => void;
 }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<ErrorCode | null>(null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    setError(null);
     const attempt = password;
     setPassword("");
     const reply = await send<SignInReply>({
@@ -34,12 +36,9 @@ export function SignIn({
       password: attempt,
     });
     setBusy(false);
-    if (!reply.ok) {
-      setError(reply.error);
-      return;
-    }
-    if (reply.twoFactor) onTwoFactor(reply.twoFactor);
-    else onSignedIn();
+    if (!reply.ok) onDone(reply.error);
+    else if (reply.twoFactor) onTwoFactor(reply.twoFactor);
+    else onDone();
   }
 
   return (

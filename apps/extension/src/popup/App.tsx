@@ -15,16 +15,32 @@ export function App({ tabId }: { tabId?: number }) {
   const [state, setState] = useState<PopupState | null>(null);
   const [error, setError] = useState<ErrorCode | null>(null);
 
-  const refresh = useCallback(async () => {
-    const reply = await send<{ ok: true; state: PopupState }>({ type: "getState", tabId });
-    if (reply.ok) {
-      setState(reply.state);
-      setError(null);
-    } else setError(reply.error);
-  }, [tabId]);
+  // the error of the last action; it survives the state reload that follows every action
+  const [notice, setNotice] = useState<ErrorCode | null>(null);
+
+  const refresh = useCallback(
+    async (failed?: ErrorCode) => {
+      const reply = await send<{ ok: true; state: PopupState }>({ type: "getState", tabId });
+      if (reply.ok) {
+        setState(reply.state);
+        setError(null);
+      } else setError(reply.error);
+      setNotice(failed ?? null);
+    },
+    [tabId],
+  );
 
   useEffect(() => {
     void refresh();
+  }, [refresh]);
+
+  // the worker locks in the background (idle, screen lock): its session keys disappear
+  useEffect(() => {
+    const onChanged = (changes: Record<string, unknown>, area: string) => {
+      if (area === "session" && "keys" in changes) void refresh();
+    };
+    chrome.storage.onChanged.addListener(onChanged);
+    return () => chrome.storage.onChanged.removeListener(onChanged);
   }, [refresh]);
 
   const rpc: Rpc = useCallback(
@@ -69,14 +85,19 @@ export function App({ tabId }: { tabId?: number }) {
       return (
         <SignIn
           serverUrl={state.serverUrl}
-          onSignedIn={() => void refresh()}
+          error={notice}
+          onDone={(failed) => void refresh(failed)}
           onTwoFactor={twoFactor}
         />
       );
     case "two-factor":
-      return <TwoFactor challenge={state} onDone={() => void refresh()} />;
+      return (
+        <TwoFactor challenge={state} error={notice} onDone={(failed) => void refresh(failed)} />
+      );
     case "locked":
-      return <Unlock email={state.email} onDone={() => void refresh()} />;
+      return (
+        <Unlock email={state.email} error={notice} onDone={(failed) => void refresh(failed)} />
+      );
     case "unlocked":
       return <VaultView state={state} rpc={rpc} onLock={() => void lock()} />;
   }

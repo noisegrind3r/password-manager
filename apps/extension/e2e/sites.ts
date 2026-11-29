@@ -20,7 +20,7 @@ const sites = createServer((req, res) => {
   }
   if (req.method === "POST" && (url.pathname === "/proxy/off" || url.pathname === "/proxy/on")) {
     proxyOn = url.pathname === "/proxy/on";
-    if (!proxyOn) for (const socket of clients) socket.destroy();
+    if (!proxyOn) for (const socket of clients) socket.resetAndDestroy();
     res.writeHead(204).end();
     return;
   }
@@ -54,7 +54,7 @@ const proxy = createServer((req, res) => {
 });
 proxy.on("connection", (socket) => {
   if (!proxyOn) {
-    socket.destroy();
+    socket.resetAndDestroy();
     return;
   }
   clients.add(socket);

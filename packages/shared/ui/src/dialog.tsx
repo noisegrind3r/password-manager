@@ -96,6 +96,8 @@ export type ConfirmDialogProps = Omit<DialogProps, "children"> & {
   cancelLabel: string;
   danger?: boolean;
   confirmDisabled?: boolean;
+  /** Shown inside the dialog, e.g. why a throwing onConfirm kept it open. */
+  error?: string | null;
   /** Reports its own errors; a thrown error keeps the dialog open. */
   onConfirm: () => Promise<void> | void;
 };
@@ -105,6 +107,7 @@ export function ConfirmDialog({
   cancelLabel,
   danger,
   confirmDisabled,
+  error,
   onConfirm,
   ...dialog
 }: ConfirmDialogProps) {
@@ -121,6 +124,11 @@ export function ConfirmDialog({
   };
   return (
     <Dialog {...dialog} onOpenChange={onOpenChange} closeBlocked={busy}>
+      {error ? (
+        <p role="alert" className="mb-3 text-danger text-sm">
+          {error}
+        </p>
+      ) : null}
       <div className="flex justify-end gap-2">
         <Button onClick={() => onOpenChange(false)} disabled={busy}>
           {cancelLabel}

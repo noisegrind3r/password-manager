@@ -26,19 +26,21 @@ function clamp(value: number, min: number, max: number, fallback: number): numbe
 export function Generator({ rpc, notify }: { rpc: Rpc; notify: Notify }) {
   const [options, setOptions] = useState<PasswordOptions>(DEFAULT_PASSWORD_OPTIONS);
   const [passphrase, setPassphrase] = useState(false);
-  const [words, setWords] = useState(DEFAULT_PASSPHRASE_OPTIONS.words);
+  // the raw text is kept while typing and clamped on blur
+  const [lengthText, setLengthText] = useState(String(DEFAULT_PASSWORD_OPTIONS.length));
+  const [wordsText, setWordsText] = useState(String(DEFAULT_PASSPHRASE_OPTIONS.words));
   const [round, setRound] = useState(0);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `round` forces a fresh value
   const value = useMemo(() => {
     try {
       return passphrase
-        ? generatePassphrase({ ...DEFAULT_PASSPHRASE_OPTIONS, words })
-        : generatePassword(options);
+        ? generatePassphrase({ ...DEFAULT_PASSPHRASE_OPTIONS, words: Number(wordsText) })
+        : generatePassword({ ...options, length: Number(lengthText) });
     } catch {
       return ""; // a half-typed length or word count
     }
-  }, [options, passphrase, words, round]);
+  }, [options, passphrase, wordsText, lengthText, round]);
 
   const selected = CLASSES.filter(({ key }) => options[key]).length;
 
@@ -70,8 +72,9 @@ export function Generator({ rpc, notify }: { rpc: Rpc; notify: Notify }) {
           type="number"
           min={3}
           max={10}
-          value={words}
-          onChange={(e) => setWords(clamp(e.target.valueAsNumber, 3, 10, words))}
+          value={wordsText}
+          onChange={(e) => setWordsText(e.target.value)}
+          onBlur={() => setWordsText(String(clamp(Number(wordsText), 3, 10, 5)))}
         />
       ) : (
         <>
@@ -80,13 +83,9 @@ export function Generator({ rpc, notify }: { rpc: Rpc; notify: Notify }) {
             type="number"
             min={8}
             max={128}
-            value={options.length}
-            onChange={(e) =>
-              setOptions({
-                ...options,
-                length: clamp(e.target.valueAsNumber, 8, 128, options.length),
-              })
-            }
+            value={lengthText}
+            onChange={(e) => setLengthText(e.target.value)}
+            onBlur={() => setLengthText(String(clamp(Number(lengthText), 8, 128, 20)))}
           />
           <div className="grid grid-cols-2 gap-2">
             {CLASSES.map(({ key, label }) => (

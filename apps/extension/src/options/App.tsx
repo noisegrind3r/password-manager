@@ -84,7 +84,7 @@ export function App() {
           value={url}
           onChange={(e) => setUrl(e.target.value)}
         />
-        {error ? <Banner tone="error">{errorMessage(error)}</Banner> : null}
+        {error && !confirming ? <Banner tone="error">{errorMessage(error)}</Banner> : null}
         {saved ? <Banner tone="info">{t("options.saved")}</Banner> : null}
         <Button type="submit" variant="primary" className="self-start">
           {t("options.save")}
@@ -99,6 +99,7 @@ export function App() {
         confirmLabel={t("options.save")}
         cancelLabel={t("twoFactor.cancel")}
         danger
+        error={confirming && error ? errorMessage(error) : null}
         onConfirm={save}
       />
 

@@ -53,6 +53,7 @@ export const test = base.extend<Fixtures & { context: BrowserContext }>({
   consoleErrors: [
     async ({ context }, use) => {
       const errors: string[] = [];
+      // the context also relays console output of the service worker
       context.on("console", (message) => {
         if (message.type() === "error" && !message.text().startsWith("Failed to load resource")) {
           errors.push(message.text());

@@ -1,4 +1,4 @@
-import { Banner, Button, TextField } from "@pm/ui";
+import { Button, TextField } from "@pm/ui";
 import { useMemo, useState } from "react";
 import type { ListItem, PopupState } from "../background/controller";
 import { t } from "../i18n/t";
@@ -92,7 +92,12 @@ export function VaultView({
   return (
     <div className="flex min-h-[560px] flex-col">
       <div className="flex flex-1 flex-col gap-3 p-3">
-        {state.online ? null : <Banner tone="warning">{t("vault.offline")}</Banner>}
+        {state.online ? null : (
+          // not a live region: the one role="status" line is the result of the last action
+          <p className="rounded-md border border-warning/40 bg-warning/10 px-4 py-3 text-sm">
+            {t("vault.offline")}
+          </p>
+        )}
         {openId ? (
           <ItemDetail
             id={openId}

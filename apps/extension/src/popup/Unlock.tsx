@@ -5,21 +5,26 @@ import type { ErrorCode } from "../shared/messages";
 import { send } from "../shared/send";
 import { errorMessage } from "./errors";
 
-export function Unlock({ email, onDone }: { email: string | null; onDone: () => void }) {
+export function Unlock({
+  email,
+  error,
+  onDone,
+}: {
+  email: string | null;
+  error: ErrorCode | null;
+  onDone: (failed?: ErrorCode) => void;
+}) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<ErrorCode | null>(null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    setError(null);
     const attempt = password;
     setPassword("");
     const reply = await send<{ ok: true }>({ type: "unlock", password: attempt });
     setBusy(false);
-    if (reply.ok) onDone();
-    else setError(reply.error);
+    onDone(reply.ok ? undefined : reply.error);
   }
 
   async function signOut() {

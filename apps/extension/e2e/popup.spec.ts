@@ -75,3 +75,32 @@ test("a cross-origin iframe never receives credentials", async ({
   const frame = site.frameLocator("iframe");
   await expect(frame.locator("#password")).toHaveValue("");
 });
+
+test("a wrong master password keeps the unlock form and shows the error", async ({
+  context,
+  extensionId,
+}) => {
+  const user = await createUserWithLogin({
+    logins: [
+      { name: "Сайт A", username: "alice", password: "p-1", uri: "http://login.a.localhost:18790" },
+    ],
+  });
+  await configureServer(await context.newPage(), extensionId);
+  const popup = await openPopup(context, extensionId);
+  await popup.getByLabel("Email").fill(user.email);
+  await popup.getByLabel("Мастер-пароль").fill("definitely-the-wrong-password");
+  await popup.getByRole("button", { name: "Войти" }).click();
+  await expect(popup.getByRole("alert")).toHaveText("Неверный мастер-пароль");
+  await expect(popup.getByRole("button", { name: "Войти" })).toBeVisible();
+
+  await popup.getByLabel("Мастер-пароль").fill(user.password);
+  await popup.getByRole("button", { name: "Войти" }).click();
+  await expect(popup.getByRole("list", { name: "Все записи" })).toBeVisible();
+
+  await popup.getByRole("button", { name: "Заблокировать" }).click();
+  await expect(popup.getByRole("heading", { name: "Хранилище заблокировано" })).toBeVisible();
+  await popup.getByLabel("Мастер-пароль").fill("another-wrong-password");
+  await popup.getByRole("button", { name: "Разблокировать" }).click();
+  await expect(popup.getByRole("alert")).toHaveText("Неверный мастер-пароль");
+  await expect(popup.getByRole("button", { name: "Разблокировать" })).toBeVisible();
+});

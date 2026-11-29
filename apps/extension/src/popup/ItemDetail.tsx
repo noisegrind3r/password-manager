@@ -3,6 +3,7 @@ import { parseItemUri } from "@pm/vault";
 import { useEffect, useState } from "react";
 import type { ItemDetail as ItemDetailData } from "../background/controller";
 import { t } from "../i18n/t";
+import type { ErrorCode } from "../shared/messages";
 import { errorMessage } from "./errors";
 import type { Notify, Rpc } from "./rpc";
 
@@ -11,21 +12,40 @@ const MASK = "••••••••";
 type Totp = { code: string; secondsRemaining: number };
 
 /** A TOTP code that asks the worker for a fresh one whenever the seconds run out. */
-function useTotp(id: string, enabled: boolean, rpc: Rpc): Totp | null {
+function useTotp(
+  id: string,
+  enabled: boolean,
+  rpc: Rpc,
+): { totp: Totp | null; failed: ErrorCode | null } {
   const [totp, setTotp] = useState<Totp | null>(null);
+  const [failed, setFailed] = useState<ErrorCode | null>(null);
   const [round, setRound] = useState(0);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `round` re-fetches; rpc is stable per render of the parent
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    void rpc<{ ok: true; code: string; secondsRemaining: number }>({ type: "totpCode", id }).then(
-      (reply) => {
-        if (!cancelled) setTotp(reply.ok ? reply : null);
-      },
-    );
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    // one retry after 2 s, then the error is shown instead of an endless spinner
+    const load = (canRetry: boolean) => {
+      void rpc<{ ok: true; code: string; secondsRemaining: number }>({ type: "totpCode", id }).then(
+        (reply) => {
+          if (cancelled) return;
+          if (reply.ok) {
+            setTotp(reply);
+            setFailed(null);
+          } else if (canRetry) retry = setTimeout(() => load(false), 2000);
+          else {
+            setTotp(null);
+            setFailed(reply.error);
+          }
+        },
+      );
+    };
+    load(true);
     return () => {
       cancelled = true;
+      clearTimeout(retry);
     };
   }, [id, enabled, round]);
 
@@ -38,7 +58,7 @@ function useTotp(id: string, enabled: boolean, rpc: Rpc): Totp | null {
     return () => clearTimeout(timer);
   }, [totp]);
 
-  return totp;
+  return { totp, failed };
 }
 
 export function ItemDetail({
@@ -74,7 +94,7 @@ export function ItemDetail({
     };
   }, [id]);
 
-  const totp = useTotp(id, item?.hasTotp === true, rpc);
+  const { totp, failed: totpFailed } = useTotp(id, item?.hasTotp === true, rpc);
 
   async function copy(field: "username" | "password" | "totp") {
     const reply = await rpc<{ ok: true }>({ type: "copyField", id, field });
@@ -146,6 +166,8 @@ export function ItemDetail({
               <div className="font-mono text-sm">
                 {totp.code} <span className="text-muted">({totp.secondsRemaining})</span>
               </div>
+            ) : totpFailed ? (
+              <div className="text-danger text-sm">{errorMessage(totpFailed)}</div>
             ) : (
               <Spinner className="size-4" />
             )}

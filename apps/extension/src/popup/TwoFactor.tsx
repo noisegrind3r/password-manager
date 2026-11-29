@@ -10,11 +10,13 @@ type Method = "totp" | "recovery";
 
 export function TwoFactor({
   challenge,
+  error,
   onDone,
 }: {
   challenge: TwoFactorChallenge;
-  /** The sign-in finished, was cancelled, or can no longer continue. */
-  onDone: () => void;
+  error: ErrorCode | null;
+  /** Every attempt ends here, failed or not, so the app reloads the state. */
+  onDone: (failed?: ErrorCode) => void;
 }) {
   const { methods, webauthnOnly } = challenge;
   // WebAuthn-only: the recovery field is still offered and the server decides
@@ -22,21 +24,14 @@ export function TwoFactor({
   const [method, setMethod] = useState<Method>(available[0] ?? "recovery");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<ErrorCode | null>(null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    setError(null);
     const reply = await send<{ ok: true }>({ type: "twoFactor", method, code: code.trim() });
     setBusy(false);
-    if (reply.ok) {
-      onDone();
-      return;
-    }
-    setCode("");
-    setError(reply.error);
-    if (reply.error === "session_expired" || reply.error === "locked") onDone();
+    if (!reply.ok) setCode("");
+    onDone(reply.ok ? undefined : reply.error);
   }
 
   async function cancel() {
@@ -66,7 +61,11 @@ export function TwoFactor({
         </fieldset>
       ) : null}
       <TextField
-        label={t("twoFactor.code")}
+        label={
+          available.length === 1
+            ? t(available[0] === "totp" ? "twoFactor.totp" : "twoFactor.recovery")
+            : t("twoFactor.code")
+        }
         autoComplete="one-time-code"
         autoFocus
         required
