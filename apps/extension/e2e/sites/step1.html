@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Step 1 fixture</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <form id="step">
+      <input id="email" name="email" type="email" autocomplete="username" />
+      <button type="submit">Далее</button>
+    </form>
+    <script>
+      document.getElementById("step").addEventListener("submit", (e) => {
+        e.preventDefault();
+        location.href = "step2.html";
+      });
+    </script>
+  </body>
+</html>

@@ -103,4 +103,20 @@ describe("route content scripts", () => {
     await route({ type: "lock" }, popup, c as never);
     expect(c.handle).toHaveBeenCalledWith({ type: "lock" }, popup);
   });
+
+  test("the E2E recorder sees content replies only while it is an array", async () => {
+    const g = globalThis as { pmRecord?: string[] | null };
+    const c = controller();
+    c.handleContent.mockResolvedValue({ ok: true, nonce: "N" } as never);
+    try {
+      g.pmRecord = null;
+      await route(submitted, content, c as never);
+      g.pmRecord = [];
+      await route(submitted, content, c as never);
+      await route({ type: "lock" }, popup, c as never);
+      expect(g.pmRecord).toEqual([JSON.stringify({ ok: true, nonce: "N" })]);
+    } finally {
+      delete g.pmRecord;
+    }
+  });
 });

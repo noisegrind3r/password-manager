@@ -3,7 +3,7 @@ import type { Failure } from "../shared/messages";
 import { createClipboard } from "./clipboard";
 import { type ControllerPorts, ExtensionController } from "./controller";
 import { createFiller } from "./fill";
-import { route } from "./router";
+import { recordForE2E, route } from "./router";
 import { createSchedule } from "./schedule";
 import { openStorage } from "./storage";
 
@@ -33,6 +33,7 @@ const ports: ControllerPorts = {
     (await filler()).fillOtp(itemId, tabId, documentId, origin),
   onUnlockedChange: createSchedule(chrome),
   toContent: (target, message) => {
+    recordForE2E(message);
     chrome.tabs
       .sendMessage(target.tabId, message, {
         frameId: target.frameId,
@@ -92,12 +93,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
+/** Idle or screen lock; the listener below and the E2E hook `pmIdleLock` share it. */
+const idleLock = async (): Promise<void> => (await getReady()).lock();
+
 chrome.idle.onStateChanged.addListener((state) => {
-  if (state === "idle" || state === "locked") {
-    getReady()
-      .then((controller) => controller.lock())
-      .catch(() => {});
-  }
+  if (state === "idle" || state === "locked") idleLock().catch(() => {});
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -120,6 +120,13 @@ chrome.commands.onCommand.addListener((command) => {
       .catch(() => {});
 });
 
-// Exposed for E2E on the worker's own global; pages cannot reach it.
-(self as unknown as { pmFillActiveTab: () => Promise<void> }).pmFillActiveTab = async () =>
-  (await filler()).fillActiveTab();
+// Exposed for E2E on the worker's own global; pages cannot reach it. `pmRecord` stays null
+// unless a test sets it to an array (see recordForE2E).
+const e2e = self as unknown as {
+  pmFillActiveTab: () => Promise<void>;
+  pmIdleLock: () => Promise<void>;
+  pmRecord: string[] | null;
+};
+e2e.pmFillActiveTab = async () => (await filler()).fillActiveTab();
+e2e.pmIdleLock = idleLock;
+e2e.pmRecord = null;

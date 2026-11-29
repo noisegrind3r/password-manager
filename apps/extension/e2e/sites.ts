@@ -6,7 +6,19 @@ import { fileURLToPath } from "node:url";
 import { API_PORT, PROXY_PORT, SITES_PORT } from "./ports";
 
 const SITES_DIR = resolve(fileURLToPath(new URL("./sites", import.meta.url)));
-const PAGES = new Set(["login.html", "frame.html", "form-in-frame.html"]);
+const PAGES = new Set([
+  "login.html",
+  "frame.html",
+  "form-in-frame.html",
+  "inline-login.html",
+  "step1.html",
+  "step2.html",
+  "register.html",
+  "change.html",
+  "otp.html",
+  "header-search.html",
+  "clickjack.html",
+]);
 
 let proxyOn = true;
 const clients = new Set<Socket>();

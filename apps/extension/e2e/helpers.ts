@@ -1,4 +1,4 @@
-import type { BrowserContext, Page, Worker } from "@playwright/test";
+import type { BrowserContext, Frame, Page, Worker } from "@playwright/test";
 import { AuthService, createApiClient, memoryTokenStore, VaultStore } from "@pm/client";
 import { initCrypto } from "@pm/crypto";
 import { parseTotpSecret, totpNow } from "@pm/vault";
@@ -116,4 +116,131 @@ export async function setProxy(on: boolean): Promise<void> {
     method: "POST",
   });
   if (!response.ok) throw new Error(`proxy switch failed: ${response.status}`);
+}
+
+/** Clicks inside the inline frame count only after it has been visibly on screen for 500 ms. */
+const GUARD_SETTLE_MS = 800;
+
+function findInline(page: Page): Frame | undefined {
+  return page.frames().find((f) => f.url().includes("/inline.html"));
+}
+
+/**
+ * The inline iframe of `page` (frames inside the closed shadow root are still listed by
+ * Playwright), once its UI has rendered and the click guard has had time to accept clicks.
+ */
+export async function inlineFrame(page: Page): Promise<Frame> {
+  const deadline = Date.now() + 15_000;
+  let frame = findInline(page);
+  while (!frame) {
+    if (Date.now() > deadline) throw new Error("no inline frame appeared");
+    await page.waitForTimeout(50);
+    frame = findInline(page);
+  }
+  await frame.locator("#root > *").first().waitFor();
+  await page.waitForTimeout(GUARD_SETTLE_MS);
+  return frame;
+}
+
+/** Whether an inline iframe is in the page right now. */
+export function hasInlineFrame(page: Page): boolean {
+  return findInline(page) !== undefined;
+}
+
+/** Waits until the page has no inline iframe. */
+export async function inlineFrameGone(page: Page, timeout = 15_000): Promise<void> {
+  const deadline = Date.now() + timeout;
+  while (findInline(page)) {
+    if (Date.now() > deadline) throw new Error("the inline frame is still open");
+    await page.waitForTimeout(50);
+  }
+}
+
+/** Sets the server on the options page, signs in through the popup and closes both. */
+export async function signInViaPopup(
+  context: BrowserContext,
+  extensionId: string,
+  user: CreatedUser,
+): Promise<void> {
+  const settings = await context.newPage();
+  await configureServer(settings, extensionId);
+  await settings.close();
+  const popup = await openPopup(context, extensionId);
+  await popup.getByLabel("Email").fill(user.email);
+  await popup.getByLabel("Мастер-пароль").fill(user.password);
+  await popup.getByRole("button", { name: "Войти" }).click();
+  await popup.getByRole("button", { name: "Заблокировать" }).waitFor();
+  await popup.close();
+}
+
+/** Locks the vault through the popup and closes it. */
+export async function lockViaPopup(context: BrowserContext, extensionId: string): Promise<void> {
+  const popup = await openPopup(context, extensionId);
+  await popup.getByRole("button", { name: "Заблокировать" }).click();
+  await popup.getByRole("heading", { name: "Хранилище заблокировано" }).waitFor();
+  await popup.close();
+}
+
+/**
+ * Clicks a field's icon with a real mouse event at the icon's position (computed from the field
+ * rect: right edge - 12 px, vertical centre). `target` may be a child frame of `page`.
+ */
+export async function clickIcon(
+  page: Page,
+  fieldSelector: string,
+  target: Page | Frame = page,
+): Promise<void> {
+  const field = target.locator(fieldSelector);
+  await field.waitFor();
+  // the content script scans after document_idle; give it a moment to draw the icon
+  await page.waitForTimeout(300);
+  const rect = await field.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.right - 12, y: r.top + r.height / 2 };
+  });
+  let dx = 0;
+  let dy = 0;
+  if (target !== page) {
+    const box = await (target as Frame).frameElement().then((el) => el.boundingBox());
+    if (!box) throw new Error("the frame is not on screen");
+    dx = box.x;
+    dy = box.y;
+  }
+  await page.mouse.click(rect.x + dx, rect.y + dy);
+}
+
+export type ServerLogin = {
+  name: string;
+  username?: string;
+  password?: string;
+  uris: string[];
+  history: string[];
+};
+
+/** Logins on the server for the user, decrypted in Node via a fresh VaultStore. */
+export async function serverLogins(user: CreatedUser): Promise<ServerLogin[]> {
+  await initCrypto();
+  const tokens = memoryTokenStore();
+  const api = createApiClient({ baseUrl: API_BASE, tokenStore: tokens });
+  const auth = new AuthService(api, tokens);
+  const store = new VaultStore({ api, auth, tokens, autoLock: false, syncIntervalMs: 0 });
+  const result = await store.signIn(user.email, user.password, { name: "E2E check", type: "web" });
+  if (result.status !== "ok") throw new Error("unexpected second factor while checking");
+  const snapshot = store.getSnapshot();
+  if (snapshot.state !== "unlocked") throw new Error("the check store did not unlock");
+  const logins = snapshot.items.flatMap((item) => {
+    if (item.status !== "ok" || item.deletedAt !== null || item.payload.type !== "login") return [];
+    const { payload } = item;
+    return [
+      {
+        name: payload.name,
+        ...(payload.login.username !== undefined ? { username: payload.login.username } : {}),
+        ...(payload.login.password !== undefined ? { password: payload.login.password } : {}),
+        uris: payload.login.uris.map((u) => u.uri),
+        history: payload.passwordHistory.map((h) => h.password),
+      },
+    ];
+  });
+  await store.signOut();
+  return logins;
 }

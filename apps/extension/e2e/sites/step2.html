@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Step 2 fixture</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <form id="step">
+      <input id="password" name="password" type="password" autocomplete="current-password" />
+      <button type="submit">Войти</button>
+    </form>
+    <script>
+      document.getElementById("step").addEventListener("submit", (e) => {
+        e.preventDefault();
+        location.href = "inline-login.html?done=1";
+      });
+    </script>
+  </body>
+</html>

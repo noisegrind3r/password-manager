@@ -176,3 +176,27 @@ test("unlocks from the cache offline and still fills", async ({ context, extensi
     await setProxy(true);
   }
 });
+
+test("an idle lock during a pending 2FA sign-in leaves the sign-in alone", async ({
+  context,
+  extensionId,
+  worker,
+}) => {
+  const user = await createUserWithLogin({ logins: [], totp: true });
+  await configureServer(await context.newPage(), extensionId);
+  const popup = await openPopup(context, extensionId);
+  await signIn(popup, user.email, user.password);
+  await expect(popup.getByRole("heading", { name: "Второй фактор" })).toBeVisible();
+  // Chrome cannot fire chrome.idle.onStateChanged from a test; the listener's body is exposed
+  await worker.evaluate(() =>
+    (self as unknown as { pmIdleLock: () => Promise<void> }).pmIdleLock(),
+  );
+  const { code } = await totpNow(
+    parseTotpSecret(user.totpSecret ?? ""),
+    await nextTotpStepStart(user.totpConfirmedAt ?? Date.now()),
+  );
+  await popup.getByLabel("Код", { exact: true }).fill(code);
+  await popup.getByRole("button", { name: "Подтвердить" }).click();
+  await expect(popup.getByText("Хранилище пусто")).toBeVisible();
+  await expect(popup.getByText("Сессия завершена")).toHaveCount(0);
+});

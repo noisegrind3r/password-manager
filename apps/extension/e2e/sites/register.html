@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Register fixture</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <form id="register">
+      <input id="email" name="email" type="email" autocomplete="username" />
+      <input id="password" name="password" type="password" autocomplete="new-password" />
+      <input id="confirm" name="confirm" type="password" autocomplete="new-password" />
+      <button type="submit">Зарегистрироваться</button>
+    </form>
+    <script>
+      document.getElementById("register").addEventListener("submit", (e) => {
+        e.preventDefault();
+        location.href = "inline-login.html?done=1";
+      });
+    </script>
+  </body>
+</html>

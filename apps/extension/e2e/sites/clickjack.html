@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Clickjack fixture</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <form action="javascript:void(0)">
+      <input id="email" name="email" type="email" autocomplete="username" />
+      <input id="password" name="password" type="password" autocomplete="current-password" />
+      <button type="submit">Войти</button>
+    </form>
+    <button id="hide" type="button">hide</button>
+    <script>
+      // a plain `style.opacity = "0"` does not stick: the host carries `all: initial !important`
+      document.getElementById("hide").addEventListener("click", () => {
+        document.querySelector("pm-overlay").style.setProperty("opacity", "0", "important");
+      });
+    </script>
+  </body>
+</html>

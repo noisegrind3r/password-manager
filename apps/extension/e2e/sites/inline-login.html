@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Inline login fixture</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <form id="login">
+      <input id="email" name="email" type="email" autocomplete="username" />
+      <input id="password" name="password" type="password" autocomplete="current-password" />
+      <button type="submit">Войти</button>
+    </form>
+    <p id="result"></p>
+    <script>
+      // both paths run: the SPA-style handler and, 100 ms later, a navigation
+      document.getElementById("login").addEventListener("submit", (e) => {
+        e.preventDefault();
+        document.getElementById("result").textContent = "sent";
+        setTimeout(() => {
+          location.href = "inline-login.html?done=1";
+        }, 100);
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Change password fixture</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <form id="change">
+      <input id="current" name="current" type="password" autocomplete="current-password" />
+      <input id="new1" name="new1" type="password" autocomplete="new-password" />
+      <input id="new2" name="new2" type="password" autocomplete="new-password" />
+      <button type="submit">Сменить пароль</button>
+    </form>
+    <script>
+      document.getElementById("change").addEventListener("submit", (e) => {
+        e.preventDefault();
+        location.href = "inline-login.html?done=1";
+      });
+    </script>
+  </body>
+</html>

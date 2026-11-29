@@ -1,5 +1,14 @@
 import { expect, test } from "./fixtures";
-import { configureServer, createUserWithLogin, openPopup } from "./helpers";
+import {
+  clickIcon,
+  configureServer,
+  createUserWithLogin,
+  inlineFrame,
+  inlineFrameGone,
+  openPopup,
+  serverLogins,
+  signInViaPopup,
+} from "./helpers";
 
 test("chrome.storage never holds plaintext; session is empty after lock", async ({
   context,
@@ -41,4 +50,47 @@ test("chrome.storage never holds plaintext; session is empty after lock", async 
   await popup.getByRole("button", { name: "Заблокировать" }).click();
   await expect(popup.getByRole("heading", { name: "Хранилище заблокировано" })).toBeVisible();
   expect(await popup.evaluate(() => chrome.storage.session.get(null))).toEqual({});
+});
+
+test("the content script receives nothing from the vault", async ({
+  context,
+  extensionId,
+  worker,
+}) => {
+  const seeded = { name: "Сайт A", username: "alice@a.test", password: "pw-A-1" };
+  const saved = "S4ve-me!";
+  const user = await createUserWithLogin({
+    logins: [{ ...seeded, uri: "http://login.a.localhost:18790" }],
+  });
+  await signInViaPopup(context, extensionId, user);
+  // every reply to a content script and every command sent to one is recorded from now on
+  await worker.evaluate(() => {
+    (self as unknown as { pmRecord: string[] | null }).pmRecord = [];
+  });
+
+  const page = await context.newPage();
+  await page.goto("http://login.a.localhost:18790/inline-login.html");
+  await clickIcon(page, "input[type=password]");
+  await (await inlineFrame(page)).getByRole("button", { name: /Сайт A/ }).click();
+  await expect(page.locator("#password")).toHaveValue(seeded.password);
+  await inlineFrameGone(page);
+
+  await page.goto("http://login.a.localhost:18790/inline-login.html");
+  await page.locator("#email").fill("new@a.test");
+  await page.locator("#password").fill(saved);
+  await page.getByRole("button", { name: "Войти" }).click();
+  await page.waitForURL(/done=1/);
+  const banner = await inlineFrame(page);
+  await banner.getByRole("button", { name: "Сохранить" }).click();
+  await expect.poll(async () => (await serverLogins(user)).length).toBe(2);
+  await inlineFrameGone(page);
+
+  const record = await worker.evaluate(
+    () => (self as unknown as { pmRecord: string[] | null }).pmRecord ?? [],
+  );
+  const text = record.join(" ");
+  expect(text).toContain("nonce"); // the recorder did see the traffic
+  for (const secret of [seeded.password, seeded.name, seeded.username, saved]) {
+    expect(text).not.toContain(secret);
+  }
 });

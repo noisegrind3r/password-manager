@@ -41,7 +41,7 @@ Content script получает от SW только nonce сессии iframe �
 2. SW создаёт nonce (128 бит, `crypto.getRandomValues`, base64url) и привязывает его к `tabId`, `frameId`, `documentId` и origin фрейма. Все четыре значения берутся из `sender`, который заполняет Chrome, а не из сообщения. Для `save` фрейм должен быть верхним (`frameId === 0`).
 3. Content script создаёт iframe `chrome.runtime.getURL("inline.html") + "#" + nonce` внутри своего закрытого shadow root.
 4. Iframe передаёт nonce в каждом запросе к SW. SW принимает запрос, только если `sender.tab.id` совпадает с вкладкой сессии.
-5. Сессия закрывается при выборе записи, при закрытии iframe, при смене документа, при блокировке хранилища и при закрытии вкладки. Одновременно у фрейма открыта не больше одной сессии: новая закрывает старую.
+5. Сессия закрывается при выборе записи, при закрытии iframe, при смене документа, при блокировке хранилища и при закрытии вкладки. Одновременно у фрейма открыта не больше одной сессии: новая заменяет старую, nonce старой сразу недействителен. `closeInline` при замене не отправляется: заменяет всегда тот же фрейм, который сам ставит новый iframe, а команда без проверки могла бы закрыть уже новый список.
 
 Без валидного nonce iframe ничего не показывает. Страница, встроившая `inline.html` сама, ничего не узнает.
 
@@ -54,26 +54,32 @@ Content script получает от SW только nonce сессии iframe �
   - `firstStep{username}`;
   - `pendingSave` (есть ли ожидающее сохранение для вкладки).
 
-  Отправитель принимается, если `sender.id === chrome.runtime.id`, есть `sender.tab` и `sender.frameId`, и `sender.url` не начинается с origin расширения. Невалидное сообщение отклоняется кодом `forbidden`, SW пишет в консоль предупреждение без значений полей.
-- **SW → content script:** `chrome.tabs.sendMessage(tabId, msg, { frameId, documentId })` с сообщениями `closeInline` и `resizeInline{height}`. Content script принимает их, только если `sender.id === chrome.runtime.id` и у отправителя нет `sender.tab`. Iframe никогда не использует `postMessage`: родитель iframe — страница, она видит эти сообщения.
+  Отправитель принимается, если `sender.id === chrome.runtime.id`, есть `sender.tab` и `sender.frameId`, и `sender.url` не начинается с origin расширения. Фреймы `about:blank` и `about:srcdoc` (их content script получает через `match_origin_as_fallback`) принимаются, если `sender.origin` — http(s)-origin; адресом фрейма тогда считается `${sender.origin}/`, поэтому записи с режимом `exact` в таких фреймах не совпадают. Невалидное сообщение отклоняется кодом `forbidden`, SW пишет в консоль предупреждение без значений полей.
+- **SW → content script:** `chrome.tabs.sendMessage(tabId, msg, { frameId, documentId })` с сообщениями `closeInline{nonce}` и `resizeInline{nonce, height}`. Content script принимает их, только если `sender.id === chrome.runtime.id`, у отправителя нет `sender.tab` и `nonce` совпадает с nonce открытого сейчас iframe; так поздняя команда для старой сессии не закрывает и не меняет новый список. Iframe никогда не использует `postMessage`: родитель iframe — страница, она видит эти сообщения.
 - **Вставка** логина, пароля, кода и сгенерированного пароля идёт путём 4a: SW вызывает `chrome.scripting.executeScript` с привязкой к `documentIds` после `frameAccepts`. Значения в content script не передаются.
 
 ### 2.3 Защита от кликджекинга
 
 Страница не видит содержимое iframe, но может сделать сам iframe прозрачным или перекрыть его. `src/inline/visibility.ts` включает `IntersectionObserver` v2 (`trackVisibility: true`, `delay: 100`) и считает iframe видимым, только если `isVisible` держится не меньше 500 мс подряд. Клики по записи, «Использовать», «Сохранить» и «Обновить» при невидимом iframe игнорируются. Если браузер не поддерживает `trackVisibility`, клики не принимаются, а iframe показывает «Откройте popup расширения».
 
+Наблюдается весь документ iframe с `threshold: [1]`; E2E подтвердили, что список, упёршийся в предел 320 px (с прокруткой внутри iframe), клики принимает. Сам хост `<pm-overlay>` несёт inline-стиль `all: initial !important`, поэтому `host.style.opacity = "0"` со страницы не действует; прозрачность через `style.setProperty("opacity", "0", "important")` действует, `isVisible` становится `false` в пределах задержки наблюдателя (около 100 мс), и клик по записи не заполняет. Остаточный риск: смена видимости меньше чем за ~100 мс до клика наблюдатель может не успеть заметить.
+
+**Resource Timing.** E2E проверили, видит ли страница iframe в `performance.getEntriesByType("resource")`: ни URL `inline.html`, ни nonce там нет. Даже если бы nonce был виден, страница ничего не получила бы: запросы к SW шлют только страницы расширения, содержимое iframe ей недоступно, клики защищены проверкой видимости.
+
 ### 2.4 Запросы iframe
 
 | Запрос | Ответ |
 |---|---|
-| `inlineContext{nonce}` | `{kind, state, groups?, generator?, otp?, save?}` для вида сессии |
+| `inlineContext{nonce}` | `{kind, state, online?, domain?, groups?, codes?, save?}` для вида сессии |
 | `inlineFill{nonce, id}` | заполнение записи в фрейме сессии |
 | `inlineOtp{nonce, id}` | вставка текущего кода в поле кода |
-| `inlineGenerate{nonce, options}` | новый пароль для превью, без записи |
 | `inlineUseGenerated{nonce, password}` | черновик (раздел 4.6), затем вставка |
 | `inlineSave{nonce, decision}` | `decision`: `confirm` (сохранить или обновить по решению SW) или `dismiss` |
 | `inlineClose{nonce}` | закрытие сессии и iframe |
 | `inlineUnlock{nonce}` | `chrome.action.openPopup()` по жесту пользователя |
+| `inlineResize{nonce, height}` | SW пересылает фрейму сессии `resizeInline{nonce, height}`; content script ограничивает высоту 32–320 px |
+
+Запроса `inlineGenerate` нет: iframe — доверенная страница расширения и генерирует пароль сам (`generatePassword` из `@pm/vault`); в SW пароль попадает только с `inlineUseGenerated`.
 
 Списки содержат только название, логин и id записи. Пароли и TOTP-секреты в iframe не попадают; код приходит готовым числом с оставшимися секундами.
 
@@ -98,7 +104,7 @@ Content script получает от SW только nonce сессии iframe �
 ### 3.3 Открытие списка
 
 - Список открывается по клику на иконку или по клику пользователя в пустое поле. Учитываются только события с `isTrusted`. Фокус, в том числе программный, список не открывает.
-- `Esc` в поле или в списке и клик мимо закрывают список. Фокус остаётся в поле страницы.
+- `Esc` в поле или в списке и клик мимо закрывают список. Фокус остаётся в поле страницы. Плашку сохранения (раздел 4.3) они не закрывают: у неё свои кнопки и 30-секундный срок.
 - Iframe стоит под полем: ширина `max(ширина поля, 280px)`, высота по содержимому до 320 px (`resizeInline`).
 
 ### 3.4 Содержимое списка
@@ -125,7 +131,7 @@ Content script получает от SW только nonce сессии iframe �
 Content script в каждом фрейме считает форму отправленной при событиях с `isTrusted`:
 - `submit` формы, в которой есть заполненное поле пароля;
 - `Enter` в поле пароля;
-- клик по `button`, `input[type=submit]` или `role=button` в форме с паролем;
+- клик по `button` (без `type` или `type=submit`), `input[type=submit]` или `role=button` в форме с паролем; клик по `<button type="button">` и по всему внутри него (например, кнопка «показать пароль») отправкой не считается;
 - `pagehide`, пока в поле пароля есть значение, введённое пользователем (было событие `input` с `isTrusted`).
 
 Он отправляет `submitted{username?, password, newPassword?}`. URL SW берёт из `sender.url`. Пустые пароли и пароли длиннее 1000 символов отбрасываются. Для вкладки хранится одно ожидающее сохранение, последнее заменяет предыдущее. Если хранилище заблокировано или вход не выполнен, SW сохраняет только факт «нельзя сохранить» без значений.
@@ -199,7 +205,7 @@ planSave(input: {
 | Недоступные страницы (`chrome://`, Web Store, `file://`) | Content script не запускается. Popup и горячая клавиша работают, как в 4a. |
 | Невалидное сообщение content script | `forbidden`, предупреждение в консоли SW без значений. |
 
-Новые коды ошибок: `save_failed`, `conflict`, `inline_expired`.
+Новые коды ошибок: `save_failed`, `conflict`, `inline_expired`. Их тексты в `src/i18n/ru.ts` лежат под ключами с существующим префиксом `error.` (`error.save_failed` и т. д.).
 
 ## 6. Исправления из 4a
 
@@ -222,7 +228,7 @@ planSave(input: {
   - `planSave` в `packages/shared/vault/src/save-plan.ts`.
 - Манифест:
   - `content_scripts`: `matches: ["<all_urls>"]`, `js: ["content.js"]`, `all_frames: true`, `match_origin_as_fallback: true`, `run_at: "document_idle"`;
-  - `web_accessible_resources`: `inline.html` и его ассеты, `matches: ["<all_urls>"]`, `use_dynamic_url: true`;
+  - `web_accessible_resources`: `{ resources: ["inline.html"], matches: ["<all_urls>"], use_dynamic_url: true }`. E2E подтвердили (правила R4/R5 плана), что этого достаточно: iframe с `inline.html` загружается вместе со своими скриптами и стилями из `assets/` без `"assets/*"` в списке и с `use_dynamic_url: true`, так что ничего менять не пришлось;
   - новых разрешений нет.
 - `page.js` остаётся: функции вставки и разведки для `chrome.scripting`, в том числе на вкладках, открытых до установки расширения.
 
@@ -252,6 +258,23 @@ planSave(input: {
 5. поле кода: подставляется код последней заполненной записи;
 6. хранилище заблокировано: в списке «Разблокировать», на плашке «Пароль не сохранён», на сервере ничего не появилось;
 7. фрейм с чужим origin не получает значения; поиск в шапке не заполняется;
-8. кликджекинг: при `opacity: 0` у iframe клик по записи не заполняет;
-9. простой системы во время ввода кода 2FA не срывает вход;
-10. `no-leaks`: сообщения, которые получает content script, не содержат паролей, названий и логинов записей.
+8. кликджекинг: при `opacity: 0 !important` у хоста `<pm-overlay>` клик по записи не заполняет;
+9. простой системы во время ввода кода 2FA не срывает вход (SW открывает тело обработчика `chrome.idle` как `self.pmIdleLock` на своём глобальном объекте: Chrome не даёт вызвать событие из теста);
+10. `no-leaks`: сообщения, которые получает content script, не содержат паролей, названий и логинов записей. Записывает их сам SW: пока `self.pmRecord` — массив, роутер добавляет туда каждый ответ на `ContentRequest`, а `ports.toContent` — каждую команду; по умолчанию `pmRecord` равен `null`.
+
+Дополнительно E2E проверяют: список у предела 320 px принимает клики; плашка после двухшагового входа показывает логин первого шага; страница не видит iframe в Resource Timing (раздел 2.3).
+
+## 9. Отклонения при реализации
+
+Сводка того, что изменилось относительно первоначального текста (уже внесено в разделы выше):
+
+- §2.4: нет `inlineGenerate` (генерирует сам iframe), есть `inlineResize{nonce, height}`.
+- §2.1–2.2: `closeInline` и `resizeInline` несут nonce сессии; при повторном `openInline` того же фрейма `closeInline` не отправляется.
+- §2.2: фреймы `about:blank`/`about:srcdoc` принимаются по `sender.origin`.
+- §3.3: `Esc` и клик мимо закрывают только список у поля, не плашку сохранения.
+- §4.1: клик по `<button type="button">` не считается отправкой формы.
+- §5: тексты новых ошибок под ключами `error.*`.
+- §7: `web_accessible_resources` и `use_dynamic_url: true` оставлены как задуманы (правила R4/R5 не понадобились).
+- `inline.html` перед первым рендером ждёт `initCrypto()`: генератор берёт случайность из libsodium, и без загрузки модуля превью пароля было пустым, а «Использовать» — неактивной (найдено E2E).
+- §2.3: исход проверок кликджекинга и Resource Timing.
+

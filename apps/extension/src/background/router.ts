@@ -1,4 +1,4 @@
-import { ContentRequest, contentSender } from "../shared/content-messages";
+import { ContentRequest, type ContentSender, contentSender } from "../shared/content-messages";
 import { type Failure, isTrustedSender, Request } from "../shared/messages";
 import type { ExtensionController } from "./controller";
 import { toErrorCode } from "./errors";
@@ -28,6 +28,16 @@ export async function route(
 
   const content = contentSender(sender, extensionId, extensionOrigin);
   if (!content) return FORBIDDEN;
+  const reply = await contentReply(message, content, controller);
+  recordForE2E(reply);
+  return reply;
+}
+
+async function contentReply(
+  message: unknown,
+  content: ContentSender,
+  controller: ExtensionController,
+): Promise<unknown> {
   const parsed = ContentRequest.safeParse(message);
   if (!parsed.success) {
     // the page controls this message: log its type at most, never its values
@@ -40,6 +50,15 @@ export async function route(
     // no error codes for the page: they could reveal the vault's state
     return { ok: false, error: "unknown" } satisfies Failure;
   }
+}
+
+/**
+ * E2E only: while the worker global `pmRecord` is an array, everything that reaches a content
+ * script (replies here, commands via `ports.toContent`) is appended to it as JSON.
+ */
+export function recordForE2E(value: unknown): void {
+  const log = (globalThis as { pmRecord?: unknown }).pmRecord;
+  if (Array.isArray(log)) log.push(JSON.stringify(value));
 }
 
 function messageType(message: unknown): string | undefined {
