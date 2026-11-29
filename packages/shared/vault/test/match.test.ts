@@ -190,4 +190,13 @@ describe("frameAccepts and matchItems hardening", () => {
     expect(frameAccepts("http://10.0.0.1", dom("http://10.0.0.1"))).toBe(true);
     expect(frameAccepts("http://10.0.0.2", dom("http://10.0.0.1"))).toBe(false);
   });
+  test("ranking follows the fill gate's scheme rule", () => {
+    const bare = items(["b", login("B", [{ uri: "intranet.test", match: "domain" }])]);
+    const onHttp = matchItems("http://intranet.test/", bare);
+    expect(ids(onHttp.thisSite)).toEqual([]);
+    expect(ids(onHttp.sameDomain)).toEqual([]);
+    const plain = items(["p", login("P", [{ uri: "http://intranet.test", match: "domain" }])]);
+    expect(ids(matchItems("https://intranet.test/", plain).thisSite)).toEqual(["p"]);
+    expect(ids(matchItems("http://intranet.test/", plain).thisSite)).toEqual(["p"]);
+  });
 });

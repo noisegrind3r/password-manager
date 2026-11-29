@@ -71,6 +71,8 @@ export function matchItems(
       if (entry.match === "never") continue;
       const target = parseItemUri(entry.uri);
       if (!target) continue;
+      // same rule as frameAccepts: no https -> http downgrade (scheme-less records count as https)
+      if (target.protocol === "https:" && page.protocol !== "https:") continue;
       const group = groupFor(page, entry.match, target);
       if (group === "thisSite") {
         best = { group, uri: { uri: entry.uri, match: entry.match } };
