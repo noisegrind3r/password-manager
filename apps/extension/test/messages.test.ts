@@ -52,3 +52,14 @@ describe("Request", () => {
     expect(Request.safeParse("reveal").success).toBe(false);
   });
 });
+
+describe("inline requests", () => {
+  test("nonce must be 22 base64url characters", () => {
+    expect(Request.safeParse({ type: "inlineFill", nonce: "a".repeat(21), id: "x" }).success).toBe(
+      false,
+    );
+    expect(
+      Request.safeParse({ type: "inlineFill", nonce: `${"aB3_-".repeat(4)}ab`, id: "x" }).success,
+    ).toBe(true);
+  });
+});
