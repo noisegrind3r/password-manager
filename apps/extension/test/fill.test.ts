@@ -196,6 +196,7 @@ describe("createFiller manual fill and hotkey", () => {
     unlocked: boolean;
     items: { id: string; payload: ItemPayload }[];
     tabUrl: string;
+    fields?: boolean;
   }) {
     const openPopup = vi.fn(async () => {});
     const executeScript = vi.fn(async (inj: Record<string, unknown>) => {
@@ -203,7 +204,15 @@ describe("createFiller manual fill and hotkey", () => {
       if ("args" in inj) return [{ frameId: 0, result: { filled: ["password"] } }];
       const origin = new URL(opts.tabUrl).origin;
       return [
-        { frameId: 0, result: { origin, pathname: "/", hasUsername: true, hasPassword: true } },
+        {
+          frameId: 0,
+          result: {
+            origin,
+            pathname: "/",
+            hasUsername: opts.fields !== false,
+            hasPassword: opts.fields !== false,
+          },
+        },
       ];
     });
     const filler = createFiller({
@@ -239,6 +248,16 @@ describe("createFiller manual fill and hotkey", () => {
     await t.filler.fillActiveTab();
     expect(t.openPopup).toHaveBeenCalledOnce();
     expect(t.executeScript).not.toHaveBeenCalled();
+  });
+  test("the hotkey opens the popup when the fill fails", async () => {
+    const t = build({
+      unlocked: true,
+      items: [login("1", "A", "https://a.test")],
+      tabUrl: "https://a.test/",
+      fields: false,
+    });
+    await t.filler.fillActiveTab();
+    expect(t.openPopup).toHaveBeenCalledOnce();
   });
   test("the hotkey fills a single match and opens the popup for several", async () => {
     const one = build({

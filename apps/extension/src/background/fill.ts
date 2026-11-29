@@ -188,8 +188,11 @@ export function createFiller(deps: FillerDeps): {
       return;
     }
     const choice = hotkeyChoice(matchItems(tab.url, controller.items()));
-    if (choice.kind === "fill") await fill(choice.match.id, tab.id);
-    else await openPopup();
+    if (choice.kind === "fill") {
+      // a failed hotkey fill is not silent: the popup shows the list and the reason
+      const outcome = await fill(choice.match.id, tab.id);
+      if (!outcome.ok) await openPopup();
+    } else await openPopup();
   }
 
   return { fill, fillActiveTab };
