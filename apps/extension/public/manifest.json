@@ -4,7 +4,15 @@
   "version": "0.1.0",
   "description": "Self-hosted zero-knowledge password manager",
   "minimum_chrome_version": "120",
-  "permissions": ["storage", "idle", "alarms", "offscreen", "clipboardWrite", "scripting"],
+  "permissions": [
+    "storage",
+    "idle",
+    "alarms",
+    "offscreen",
+    "clipboardWrite",
+    "unlimitedStorage",
+    "scripting"
+  ],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js", "type": "module" },
   "action": {
