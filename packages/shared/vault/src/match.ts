@@ -1,4 +1,4 @@
-import { getDomain, parse } from "tldts";
+import { parse } from "tldts";
 import type { ItemPayload } from "./payload";
 
 type MatchMode = "domain" | "host" | "exact";
@@ -27,14 +27,13 @@ export function parseItemUri(uri: string): URL | null {
 
 /** eTLD+1; for IP addresses and single-label hosts (localhost) the host itself. */
 function siteOf(url: URL): string {
-  const parsed = parse(url.hostname);
+  const parsed = parse(url.hostname, { allowPrivateDomains: true });
   if (parsed.isIp) return url.hostname;
-  return getDomain(url.hostname) ?? url.hostname;
+  return parsed.domain ?? url.hostname;
 }
 
 function sameHostAndPort(page: URL, target: URL): boolean {
-  if (page.hostname !== target.hostname) return false;
-  return target.port === "" || page.port === target.port;
+  return page.hostname === target.hostname && page.port === target.port;
 }
 
 /** null when the URI does not match; otherwise whether it belongs in "this site". */
@@ -43,7 +42,7 @@ function groupFor(page: URL, mode: MatchMode, target: URL): "thisSite" | "sameDo
     return page.origin === target.origin && page.pathname === target.pathname ? "thisSite" : null;
   }
   if (mode === "host") return sameHostAndPort(page, target) ? "thisSite" : null;
-  if (siteOf(page) !== siteOf(target)) return null;
+  if (page.port !== target.port || siteOf(page) !== siteOf(target)) return null;
   return page.hostname === target.hostname ? "thisSite" : "sameDomain";
 }
 
@@ -110,5 +109,5 @@ export function frameAccepts(frameOrigin: string, uri: Match["uri"]): boolean {
   if (target.protocol === "https:" && frame.protocol !== "https:") return false;
   if (uri.match === "exact") return frame.origin === target.origin;
   if (uri.match === "host") return sameHostAndPort(frame, target);
-  return siteOf(frame) === siteOf(target);
+  return frame.port === target.port && siteOf(frame) === siteOf(target);
 }

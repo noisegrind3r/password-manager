@@ -157,3 +157,37 @@ describe("frameAccepts", () => {
     expect(frameAccepts("null", { uri: "https://x.test", match: "domain" })).toBe(false);
   });
 });
+
+describe("frameAccepts and matchItems hardening", () => {
+  const dom = (uri: string) => ({ uri, match: "domain" as const });
+  test("private suffixes are separate sites", () => {
+    expect(frameAccepts("https://attacker.github.io", dom("https://myapp.github.io"))).toBe(false);
+    expect(frameAccepts("https://x.herokuapp.com", dom("https://y.herokuapp.com"))).toBe(false);
+    expect(frameAccepts("https://login.myapp.github.io", dom("https://myapp.github.io"))).toBe(
+      true,
+    );
+    const v = items(["g", login("G", [{ uri: "https://myapp.github.io", match: "domain" }])]);
+    const r = matchItems("https://attacker.github.io/", v);
+    expect(ids(r.thisSite)).toEqual([]);
+    expect(ids(r.sameDomain)).toEqual([]);
+  });
+  test("ports must match in every mode", () => {
+    expect(frameAccepts("https://site.com:8443", dom("https://site.com"))).toBe(false);
+    expect(frameAccepts("http://localhost:9999", dom("http://localhost:3000"))).toBe(false);
+    expect(frameAccepts("https://site.com:8443", { uri: "https://site.com", match: "host" })).toBe(
+      false,
+    );
+    expect(frameAccepts("https://site.com", dom("http://site.com"))).toBe(true);
+    const v = items(["s", login("S", [{ uri: "site.com", match: "domain" }])]);
+    const r = matchItems("https://site.com:8443/", v);
+    expect(ids(r.thisSite)).toEqual([]);
+    expect(ids(r.sameDomain)).toEqual([]);
+  });
+  test("case, lookalikes and IPs", () => {
+    expect(frameAccepts("https://SITE.com", dom("https://site.com"))).toBe(true);
+    expect(frameAccepts("https://evilsite.com", dom("https://site.com"))).toBe(false);
+    expect(frameAccepts("https://site.com.evil.com", dom("https://site.com"))).toBe(false);
+    expect(frameAccepts("http://10.0.0.1", dom("http://10.0.0.1"))).toBe(true);
+    expect(frameAccepts("http://10.0.0.2", dom("http://10.0.0.1"))).toBe(false);
+  });
+});
