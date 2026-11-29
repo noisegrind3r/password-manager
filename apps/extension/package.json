@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build && vite build -c vite.page.config.ts",
+    "build": "vite build && vite build -c vite.page.config.ts && vite build -c vite.content.config.ts",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "typecheck": "tsc -p ."
