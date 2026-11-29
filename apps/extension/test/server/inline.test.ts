@@ -43,14 +43,14 @@ const login = (username: string, password: string): ItemPayload => ({
   passwordHistory: [],
 });
 
-/** Registers a user (optionally with one login), signs the plain client out. */
-async function register(server: TestServer, seed?: ItemPayload): Promise<string> {
+/** Registers a user with the given logins, signs the plain client out. */
+async function register(server: TestServer, ...seeds: ItemPayload[]): Promise<string> {
   const email = `user-${crypto.randomUUID()}@example.com`;
   const client = plainClient(server);
   await client.auth.register(email, PASSWORD, await server.createInvite());
   const result = await client.store.signIn(email, PASSWORD, { name: "Vitest", type: "web" });
   if (result.status !== "ok") throw new Error("expected sign-in without 2FA");
-  if (seed) await client.store.createItem(seed);
+  for (const seed of seeds) await client.store.createItem(seed);
   await client.store.signOut();
   return email;
 }
@@ -340,5 +340,111 @@ describe("inline sessions and saving", () => {
         error: "inline_expired",
       });
     }
+  });
+
+  test("reopening a list in the same frame sends no closeInline and drops the old nonce", async () => {
+    const email = await register(env.server);
+    const { c, ports } = await setup(env, email);
+    const first = await open(c, "login", frame(2, "DOC-2"));
+    const second = await open(c, "login", frame(2, "DOC-2"));
+    expect(second).not.toBe(first);
+    expect(ports.toContent).not.toHaveBeenCalled();
+    expect(await c.handle({ type: "inlineContext", nonce: first ?? "" }, fromTab())).toEqual({
+      ok: false,
+      error: "inline_expired",
+    });
+    expect(await c.handle({ type: "inlineContext", nonce: second ?? "" }, fromTab())).toMatchObject(
+      {
+        ok: true,
+      },
+    );
+  });
+
+  /** Runs `during` once, synchronously, when the draft lands in the store (before createDraft returns). */
+  function onDraftWritten(c: ExtensionController, during: () => void) {
+    const store = c.store;
+    if (!store) throw new Error("expected a store");
+    const unsubscribe = store.subscribe(() => {
+      const snapshot = store.getSnapshot();
+      if (snapshot.state === "unlocked" && snapshot.items.length > 0) {
+        unsubscribe();
+        during();
+      }
+    });
+  }
+
+  /** After a re-submit with the generated password, the banner plan shows whether a draft is remembered. */
+  async function planAfterSubmit(c: ExtensionController) {
+    const { context } = await submitAndConfirm(c, {
+      username: "bob",
+      password: "Gen-pass-123456",
+    });
+    return (context as { save: { plan: string } | null }).save?.plan;
+  }
+
+  test("a lock while the draft is written leaves the tab memory and the page alone", async () => {
+    const email = await register(env.server);
+    const { c, ports } = await setup(env, email);
+    const nonce = await open(c, "newPassword");
+    if (!nonce) throw new Error("expected a session");
+    onDraftWritten(c, () => c.store?.lock("manual"));
+    expect(
+      await c.handle({ type: "inlineUseGenerated", nonce, password: "Gen-pass-123456" }, fromTab()),
+    ).toEqual({ ok: false, error: "locked" });
+    expect(ports.fillGenerated).not.toHaveBeenCalled();
+    expect((await serverItems(env.server, email)).map((i) => i.payload.name)).toEqual([DRAFT_NAME]);
+    // no draft was remembered for the tab: the same password is a plain save, not a draft rename
+    expect(await c.handle({ type: "unlock", password: PASSWORD })).toEqual(OK);
+    expect(await planAfterSubmit(c)).toBe("save");
+  });
+
+  test("a list closed while the draft is written gets inline_expired and no fill", async () => {
+    const email = await register(env.server);
+    const { c, ports } = await setup(env, email);
+    const nonce = await open(c, "newPassword");
+    if (!nonce) throw new Error("expected a session");
+    onDraftWritten(c, () => {
+      void c.handle({ type: "inlineClose", nonce }, fromTab());
+    });
+    expect(
+      await c.handle({ type: "inlineUseGenerated", nonce, password: "Gen-pass-123456" }, fromTab()),
+    ).toEqual({ ok: false, error: "inline_expired" });
+    expect(ports.fillGenerated).not.toHaveBeenCalled();
+    expect(await planAfterSubmit(c)).toBe("save");
+  });
+
+  test("a fill reported after a lock is not remembered for the code field", async () => {
+    const withTotp = (name: string): ItemPayload => ({
+      schemaVersion: 1,
+      type: "login",
+      name,
+      favorite: false,
+      passwordHistory: [],
+      login: {
+        username: name.toLowerCase(),
+        password: "pw",
+        totp: "JBSWY3DPEHPK3PXP",
+        uris: [{ uri: ORIGIN, match: "domain" }],
+      },
+    });
+    const email = await register(env.server, withTotp("Alpha"), withTotp("Beta"));
+    const { c } = await setup(env, email);
+    const names = async () => {
+      const nonce = await open(c, "otp");
+      const context = (await c.handle(
+        { type: "inlineContext", nonce: nonce ?? "" },
+        fromTab(),
+      )) as {
+        codes: { id: string; name: string }[];
+      };
+      return context.codes;
+    };
+    const beta = (await names()).find((r) => r.name === "Beta")?.id ?? "";
+    expect(await c.handle({ type: "lock" })).toEqual(OK);
+    c.onFilled(TAB_ID, beta);
+    expect(await c.handle({ type: "unlock", password: PASSWORD })).toEqual(OK);
+    expect((await names()).map((r) => r.name)).toEqual(["Alpha", "Beta"]);
+    c.onFilled(TAB_ID, beta);
+    expect((await names()).map((r) => r.name)).toEqual(["Beta", "Alpha"]);
   });
 });

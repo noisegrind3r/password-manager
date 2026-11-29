@@ -211,7 +211,9 @@ export class ExtensionController {
         if (request.kind === "save" && (sender.frameId !== 0 || !this.#tabs.pending(tabId))) {
           return { ok: true, nonce: null };
         }
-        const { session, replaced } = this.#tabs.openSession({
+        // a replaced session is the same frame reopening: its nonce is dropped, and no
+        // closeInline is sent (nonce-less, it could race this reply and close the new list)
+        const { session } = this.#tabs.openSession({
           tabId,
           frameId: sender.frameId,
           documentId: sender.documentId,
@@ -219,7 +221,6 @@ export class ExtensionController {
           url: sender.url,
           kind: request.kind,
         });
-        if (replaced) this.#ports.toContent(replaced, CLOSE);
         return { ok: true, nonce: session.nonce };
       }
       case "submitted": {
@@ -259,8 +260,9 @@ export class ExtensionController {
     }
   }
 
-  /** For fill.ts: remembers the filled record for the tab's code field. */
+  /** For fill.ts: remembers the filled record for the tab's code field, unless a lock came first. */
   onFilled(tabId: number, itemId: string): void {
+    if (this.#store?.getSnapshot().state !== "unlocked") return;
     this.#tabs.setLastFilled(tabId, itemId);
   }
 
@@ -508,6 +510,10 @@ export class ExtensionController {
       password,
     });
     if (!draft.ok) return failure(draft.error);
+    // a lock or close while the draft was being written: the draft stays on the server, but
+    // nothing goes into the cleared tab memory or the page
+    if (store !== this.#store || store.getSnapshot().state !== "unlocked") return failure("locked");
+    if (!this.#tabs.session(s.nonce, s.tabId)) return failure("inline_expired");
     this.#tabs.setDraft(s.tabId, { id: draft.id, password, site: site(s.url) });
     return this.#closeOnSuccess(
       s,
