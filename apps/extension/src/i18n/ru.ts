@@ -62,6 +62,7 @@ export const ru = {
   "options.account": "Аккаунт",
   "options.signOut": "Выйти",
   "options.lockTimeout": "Автоблокировка через {minutes} мин",
+  "options.lockTimeoutCapped": "Chrome ограничивает автоблокировку расширения 4 часами",
   "options.lockTimeoutEdit": "Изменить в веб-хранилище",
   "error.forbidden": "Действие запрещено",
   "error.network": "Не удалось подключиться к серверу",

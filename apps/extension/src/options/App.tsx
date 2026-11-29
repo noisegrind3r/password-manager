@@ -10,6 +10,9 @@ type Settings = {
   email: string | null;
   lockTimeoutMinutes: number | null;
 };
+/** chrome.idle.setDetectionInterval accepts at most 4 hours. */
+const MAX_LOCK_MINUTES = 240;
+
 type SettingsReply = ({ ok: true } & Settings) | { ok: false; error: ErrorCode };
 
 export function App() {
@@ -109,7 +112,12 @@ export function App() {
           <p className="text-sm">{settings.email}</p>
           {settings.lockTimeoutMinutes !== null ? (
             <p className="text-sm">
-              {t("options.lockTimeout", { minutes: settings.lockTimeoutMinutes })}{" "}
+              {t("options.lockTimeout", {
+                minutes: Math.min(settings.lockTimeoutMinutes, MAX_LOCK_MINUTES),
+              })}
+              {settings.lockTimeoutMinutes > MAX_LOCK_MINUTES
+                ? `. ${t("options.lockTimeoutCapped")}`
+                : ""}{" "}
               <a
                 href={`${settings.serverUrl}/settings/account`}
                 target="_blank"
