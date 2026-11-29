@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { type ClipboardApi, createClipboard } from "../src/background/clipboard";
 
 function setup(opts: { contexts?: unknown[]; reply?: unknown; createError?: Error } = {}) {
@@ -24,22 +24,49 @@ function setup(opts: { contexts?: unknown[]; reply?: unknown; createError?: Erro
 }
 
 describe("createClipboard", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_700_000_000_000);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const BASE = 1_700_000_000_000 * 1000;
   test("creates the document once, numbers copies and asks for a 30 s clear", async () => {
     const { api, sent, clipboard } = setup();
     await Promise.all([clipboard.copy("a"), clipboard.copy("b")]);
     expect(api.offscreen.createDocument).toHaveBeenCalledTimes(1);
     expect(sent).toEqual([
-      { target: "offscreen", type: "copy", text: "a", seq: 1, clearAfterMs: 30_000 },
-      { target: "offscreen", type: "copy", text: "b", seq: 2, clearAfterMs: 30_000 },
+      { target: "offscreen", type: "copy", text: "a", seq: BASE, clearAfterMs: 30_000 },
+      { target: "offscreen", type: "copy", text: "b", seq: BASE + 1, clearAfterMs: 30_000 },
     ]);
   });
   test("done closes only for the latest copy", async () => {
     const { api, clipboard } = setup({ contexts: [{}] });
     await clipboard.copy("a");
     await clipboard.copy("b");
-    await clipboard.done(1);
+    await clipboard.done(BASE);
     expect(api.offscreen.closeDocument).not.toHaveBeenCalled();
-    await clipboard.done(2);
+    await clipboard.done(BASE + 1);
+    expect(api.offscreen.closeDocument).toHaveBeenCalledTimes(1);
+  });
+  test("done after a worker restart still closes the document, a stale one never does", async () => {
+    const first = setup({ contexts: [{}] });
+    await first.clipboard.copy("a");
+    const restarted = setup({ contexts: [{}] });
+    await restarted.clipboard.done(BASE);
+    expect(restarted.api.offscreen.closeDocument).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(1_700_000_005_000);
+    await restarted.clipboard.copy("b");
+    await restarted.clipboard.done(BASE);
+    expect(restarted.api.offscreen.closeDocument).toHaveBeenCalledTimes(1);
+  });
+  test("a failed copy rolls the sequence back so the earlier done still matches", async () => {
+    const { api, clipboard } = setup({ contexts: [{}] });
+    await clipboard.copy("a");
+    (api.runtime.sendMessage as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false });
+    await expect(clipboard.copy("b")).rejects.toThrow();
+    await clipboard.done(BASE);
     expect(api.offscreen.closeDocument).toHaveBeenCalledTimes(1);
   });
   test("a failed offscreen reply throws", async () => {

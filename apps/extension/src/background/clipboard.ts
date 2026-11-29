@@ -48,7 +48,10 @@ export function createClipboard(api: ClipboardApi): {
     copy: (text) =>
       serial(async () => {
         await ensureDocument();
-        const seq = ++lastSeq;
+        const previous = lastSeq;
+        // wall-clock based, so a copy made before a worker restart still matches its `done`
+        const seq = Math.max(previous + 1, Date.now() * 1000);
+        lastSeq = seq;
         const reply = (await api.runtime.sendMessage({
           target: "offscreen",
           type: "copy",
@@ -56,11 +59,15 @@ export function createClipboard(api: ClipboardApi): {
           seq,
           clearAfterMs: CLEAR_AFTER_MS,
         })) as { ok?: boolean } | undefined;
-        if (reply?.ok !== true) throw new Error("clipboard write failed");
+        if (reply?.ok !== true) {
+          lastSeq = previous;
+          throw new Error("clipboard write failed");
+        }
       }),
     done: (seq) =>
       serial(async () => {
-        if (seq !== lastSeq) return;
+        // 0: a restarted worker has made no copy since, so nothing newer can be pending
+        if (lastSeq !== 0 && seq !== lastSeq) return;
         await api.offscreen.closeDocument().catch(() => {});
       }),
   };
