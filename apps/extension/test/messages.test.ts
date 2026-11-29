@@ -27,6 +27,18 @@ describe("isTrustedSender", () => {
       ),
     ).toBe(false);
   });
+
+  test("an origin given without a trailing slash still rejects lookalike ids", () => {
+    const bare = `chrome-extension://${EXT_ID}`;
+    expect(isTrustedSender({ id: EXT_ID, url: `${ORIGIN}popup.html` }, EXT_ID, bare)).toBe(true);
+    expect(
+      isTrustedSender(
+        { id: EXT_ID, url: `chrome-extension://${EXT_ID}x/popup.html` },
+        EXT_ID,
+        bare,
+      ),
+    ).toBe(false);
+  });
 });
 
 describe("Request", () => {

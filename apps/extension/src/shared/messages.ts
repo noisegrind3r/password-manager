@@ -63,9 +63,9 @@ export function isTrustedSender(
   extensionId: string,
   extensionOrigin: string,
 ): boolean {
+  // without the slash, "chrome-extension://<id>" would also prefix a lookalike "<id>x"
+  const origin = extensionOrigin.endsWith("/") ? extensionOrigin : `${extensionOrigin}/`;
   return (
-    sender.id === extensionId &&
-    typeof sender.url === "string" &&
-    sender.url.startsWith(extensionOrigin)
+    sender.id === extensionId && typeof sender.url === "string" && sender.url.startsWith(origin)
   );
 }
