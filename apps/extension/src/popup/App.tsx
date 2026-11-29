@@ -64,6 +64,7 @@ export function App({ tabId }: { tabId?: number }) {
   }
 
   function twoFactor({ methods, webauthnOnly }: TwoFactorChallenge) {
+    setNotice(null);
     setState({ view: "two-factor", methods, webauthnOnly });
   }
 

@@ -17,6 +17,7 @@ Self-hosted zero-knowledge менеджер паролей. Архитектур
 | `packages/shared/client` | Логика клиента: API-клиент, сессия, хранилище |
 | `packages/shared/ui` | UI-кит (React-компоненты) |
 | `apps/web` | Веб-хранилище (React + Vite) |
+| `apps/extension` | Расширение Chrome (Manifest V3): заполнение форм и копирование паролей |
 | `apps/server` | REST API (Fastify + PostgreSQL) |
 | `deploy/` | Docker Compose для разработки |
 
@@ -52,6 +53,22 @@ pnpm test:e2e                            # Playwright: поднимает Postgr
 
 E2E использует порты 18787 (API), 18788 (управляющий канал) и 4173 (веб); Docker нужен для PostgreSQL.
 CSP включена на собранной версии (`vite preview` и далее в production); dev-сервер Vite её не выставляет.
+
+## Расширение Chrome
+
+```bash
+pnpm --filter @pm/extension build   # собирает apps/extension/dist
+```
+
+1. Откройте `chrome://extensions`, включите «Режим разработчика» и нажмите «Загрузить распакованное».
+2. Выберите папку `apps/extension/dist`.
+3. На странице настроек расширения укажите адрес сервера (`https://...`, для разработки допустим `http://localhost`).
+4. Войдите через всплывающее окно расширения. Горячая клавиша `Ctrl+Shift+L` (на Mac — `MacCtrl+Shift+L`) заполняет форму входа на текущей странице.
+
+E2E расширения (`pnpm --filter @pm/extension test:e2e`, входит в `pnpm test:e2e`) собирает расширение сам и использует порты 18787–18790;
+запускать его одновременно с E2E веб-хранилища нельзя — общие порты 18787 и 18788.
+
+Публикация в Chrome Web Store (unlisted) выполняется вручную: заархивируйте `apps/extension/dist` в zip и загрузите его в панели разработчика.
 
 Проверки (из корня):
 

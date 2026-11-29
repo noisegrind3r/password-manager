@@ -4,7 +4,7 @@ import { initCrypto } from "@pm/crypto";
 import { parseTotpSecret, totpNow } from "@pm/vault";
 import { API_PORT, CONTROL_PORT, PROXY_PORT, SITES_PORT } from "./ports";
 
-export const SERVER_URL = `http://localhost:${PROXY_PORT}`;
+export const SERVER_URL = `http://127.0.0.1:${PROXY_PORT}`;
 const API_BASE = `http://127.0.0.1:${API_PORT}/api/v1`;
 const PASSWORD = "Correct-Horse-Battery-Staple-2026";
 let counter = 0;
