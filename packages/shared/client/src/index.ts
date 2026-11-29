@@ -4,5 +4,6 @@ export * from "./clock";
 export * from "./errors";
 export * from "./import-plan";
 export * from "./token-store";
+export * from "./vault-cache";
 export * from "./vault-records";
 export * from "./vault-store";

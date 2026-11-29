@@ -10,6 +10,7 @@ import {
   type Device,
   memoryTokenStore,
   type TokenStore,
+  type VaultCache,
   VaultStore,
 } from "../src/index";
 
@@ -117,7 +118,13 @@ export type TestClient = {
 
 export function makeClient(
   env: ServerEnv,
-  opts: { tokens?: TokenStore; fetch?: typeof fetch } = {},
+  opts: {
+    tokens?: TokenStore;
+    fetch?: typeof fetch;
+    cache?: VaultCache;
+    autoLock?: boolean;
+    syncIntervalMs?: number;
+  } = {},
 ): TestClient {
   const tokens = opts.tokens ?? memoryTokenStore();
   const api = createApiClient({
@@ -127,7 +134,21 @@ export function makeClient(
   });
   const auth = new AuthService(api, tokens);
   const clock = new ManualClock();
-  return { tokens, api, auth, clock, store: new VaultStore({ api, auth, tokens, clock }) };
+  return {
+    tokens,
+    api,
+    auth,
+    clock,
+    store: new VaultStore({
+      api,
+      auth,
+      tokens,
+      clock,
+      cache: opts.cache,
+      autoLock: opts.autoLock,
+      syncIntervalMs: opts.syncIntervalMs,
+    }),
+  };
 }
 
 /** Registers a fresh user and signs a new client in (unlocked). */
@@ -139,6 +160,9 @@ export async function signedInClient(
     register?: boolean;
     tokens?: TokenStore;
     fetch?: typeof fetch;
+    cache?: VaultCache;
+    autoLock?: boolean;
+    syncIntervalMs?: number;
   } = {},
 ): Promise<TestClient & { email: string; password: string }> {
   const email = opts.email ?? uniqueEmail();

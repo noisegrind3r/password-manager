@@ -9,7 +9,14 @@ import {
   type TwoFactorMethod,
   type UserSettings,
 } from "@pm/api";
-import { type AccountKeys, CryptoError, deriveLoginKeys, unlockAccount, wipe } from "@pm/crypto";
+import {
+  type AccountKeys,
+  CryptoError,
+  deriveLoginKeys,
+  toBase64,
+  unlockAccount,
+  wipe,
+} from "@pm/crypto";
 import { type ExportSnapshot, type ItemPayload, sealFolderName, sealItem, uuidv7 } from "@pm/vault";
 import type { ApiClient } from "./api-client";
 import type { AuthService, Device, TwoFactorSubmission } from "./auth-service";
@@ -27,7 +34,9 @@ import {
 } from "./errors";
 import type { ImportPlan } from "./import-plan";
 import { requestTokens } from "./request-token";
+import { mergeSync, mirrorOf, type RecordMirror } from "./session-records";
 import type { TokenStore } from "./token-store";
+import type { CachedVault, VaultCache } from "./vault-cache";
 import {
   decryptFolder,
   decryptItem,
@@ -68,7 +77,12 @@ export type VaultStoreOptions = {
   auth: AuthService;
   tokens: TokenStore;
   clock?: Clock;
+  /** 0 disables the periodic sync timer (the owner schedules syncs itself). */
   syncIntervalMs?: number;
+  /** Encrypted record cache: enables offline unlock and resume(). Absent for the web client. */
+  cache?: VaultCache;
+  /** false: inactivity never locks (the owner locks on its own signals). Default true. */
+  autoLock?: boolean;
 };
 
 /** The server's 2FA challenge lives this long; the pending encKey must not outlive it. */
@@ -80,6 +94,10 @@ type Session = {
   email: string;
   role: Role;
   settings: UserSettings;
+  /** The latest server account block (wrapped keys, KDF), kept for the cache. */
+  account: SyncAccount;
+  /** Ciphertext twin of items/folders; null when no cache is configured. */
+  records: RecordMirror | null;
   keys: AccountKeys;
   protectedUserKey: string;
   revision: number;
@@ -102,6 +120,8 @@ export class VaultStore {
   readonly #tokens: TokenStore;
   readonly #clock: Clock;
   readonly #syncIntervalMs: number;
+  readonly #cache: VaultCache | null;
+  readonly #autoLock: boolean;
   readonly #listeners = new Set<() => void>();
   #snapshot: VaultSnapshot;
   #session: Session | null = null;
@@ -127,6 +147,8 @@ export class VaultStore {
     this.#tokens = options.tokens;
     this.#clock = options.clock ?? systemClock;
     this.#syncIntervalMs = options.syncIntervalMs ?? 5 * 60_000;
+    this.#cache = options.cache ?? null;
+    this.#autoLock = options.autoLock ?? true;
     this.#snapshot = Object.freeze(
       options.tokens.get() ? { state: "locked" as const } : { state: "signed-out" as const },
     );
@@ -234,12 +256,61 @@ export class VaultStore {
     this.#setSnapshot({ state: "locked", reason });
   }
 
+  /** Copies of the live account keys (for the owner to park), or null unless unlocked. */
+  resumable(): AccountKeys | null {
+    const session = this.#session;
+    if (!session) return null;
+    const { userKey, publicKey, privateKey } = session.keys;
+    return {
+      userKey: new Uint8Array(userKey),
+      publicKey: new Uint8Array(publicKey),
+      privateKey: new Uint8Array(privateKey),
+    };
+  }
+
+  /**
+   * Locked -> unlocked from the encrypted cache and previously parked keys, without the password.
+   * The keys must belong to the cached account. A sync follows in the background.
+   */
+  async resume(keys: AccountKeys): Promise<void> {
+    if (this.#snapshot.state !== "locked") throw new NotLockedError();
+    const cached = this.#cache?.load() ?? null;
+    const token = this.#tokens.get();
+    if (!cached || !token || cached.account.publicKey !== toBase64(keys.publicKey)) {
+      throw new VaultLockedError();
+    }
+    const own: AccountKeys = {
+      userKey: new Uint8Array(keys.userKey),
+      publicKey: new Uint8Array(keys.publicKey),
+      privateKey: new Uint8Array(keys.privateKey),
+    };
+    this.#generation += 1; // an unlock still in flight must not replace this session
+    try {
+      this.#adopt(
+        cached,
+        cached.account,
+        cached.revision,
+        cached.items,
+        cached.folders,
+        own,
+        token,
+        false,
+      );
+    } catch (error) {
+      wipe(own.userKey);
+      wipe(own.privateKey);
+      throw error;
+    }
+    void this.#sync().catch(() => {});
+  }
+
   /**
    * Signed-out at once; the server logout is best effort, for the token held at the start, and
    * clears the stored token only if it is still that one (a sign-in made meanwhile survives).
    */
   async signOut(): Promise<void> {
     const token = this.#tokens.get();
+    this.#cache?.clear();
     this.#generation += 1;
     this.#closeSession();
     this.#discardPending();
@@ -312,6 +383,8 @@ export class VaultStore {
     await this.#call(session, () => this.api.purgeItem(id));
     if (this.#session === session) {
       session.items.delete(id);
+      session.records?.items.delete(id);
+      this.#saveCache(session);
       this.#publish();
     }
   }
@@ -402,6 +475,8 @@ export class VaultStore {
       if (this.#session !== session) throw new VaultLockedError();
       const decrypted = items.map((r) => decryptItem(session.keys, session.userId, r));
       for (const item of decrypted) session.items.set(item.id, item);
+      for (const r of items) session.records?.items.set(r.id, r);
+      this.#saveCache(session);
       if (needsSync) {
         // The batch is already committed: a failing refresh must not report the import as failed.
         try {
@@ -533,6 +608,8 @@ export class VaultStore {
     if (cached && cached.revision > record.revision) return cached;
     const item = decryptItem(session.keys, session.userId, record);
     session.items.set(item.id, item);
+    session.records?.items.set(record.id, record);
+    this.#saveCache(session);
     this.#publish();
     return item;
   }
@@ -607,6 +684,8 @@ export class VaultStore {
     if (cached && cached.revision > record.revision) return cached;
     const folder = decryptFolder(session.keys, session.userId, record);
     session.folders.set(folder.id, folder);
+    session.records?.folders.set(record.id, record);
+    this.#saveCache(session);
     this.#publish();
     return folder;
   }
@@ -626,6 +705,7 @@ export class VaultStore {
   }
 
   #handleSignedOut(): void {
+    this.#cache?.clear();
     this.#generation += 1;
     this.#discardPending();
     this.#closeSession();
@@ -659,11 +739,12 @@ export class VaultStore {
   /** Measured from the last activity, so a late timer or a settings change never extends it. */
   #deadlinePassed(): boolean {
     const session = this.#session;
-    if (!session) return false;
+    if (!session || !this.#autoLock) return false;
     return this.#clock.now() >= this.#lastActivity + this.#lockTimeoutMs(session);
   }
 
   #armLockTimer(): void {
+    if (!this.#autoLock) return;
     if (this.#lockTimer !== null) this.#clock.clearTimeout(this.#lockTimer);
     this.#lockTimer = null;
     const session = this.#session;
@@ -692,17 +773,33 @@ export class VaultStore {
       }
     };
     try {
-      let account: Awaited<ReturnType<ApiClient["account"]>>;
-      let sync: SyncResponse;
+      let loaded: CachedVault & { online: boolean };
       try {
-        [account, sync] = await Promise.all([this.api.account(), this.api.sync()]);
+        const [account, sync] = await Promise.all([this.api.account(), this.api.sync()]);
+        loaded = {
+          userId: account.userId,
+          email: account.email,
+          role: account.role,
+          account: sync.account,
+          revision: sync.revision,
+          items: sync.items,
+          folders: sync.folders,
+          online: true,
+        };
       } catch (error) {
         if (this.#generation !== generation) throw new VaultLockedError();
         if (isApiError(error, "session_expired") && requestTokens.get(error) === token) {
           this.#handleSignedOut();
         }
-        restoreLocked();
-        throw error;
+        const unavailable =
+          error instanceof NetworkError || (error instanceof ApiError && error.status >= 500);
+        // only a password unlock may fall back to the cache; a fresh sign-in never does
+        const cached = unavailable && typeof source === "function" ? this.#cache?.load() : null;
+        if (!cached) {
+          restoreLocked();
+          throw error;
+        }
+        loaded = { ...cached, online: false };
       }
       if (this.#generation !== generation) throw new VaultLockedError();
       // another tab replaced the token while we fetched: this answer may not be ours to adopt
@@ -710,41 +807,27 @@ export class VaultStore {
         restoreLocked();
         throw new VaultLockedError();
       }
-      if (typeof source === "function") encKey = source(sync.account);
+      if (typeof source === "function") encKey = source(loaded.account);
       if (!encKey) throw new Error("no key");
       try {
-        keys = unlockAccount(encKey, sync.account);
+        keys = unlockAccount(encKey, loaded.account);
       } catch (error) {
         restoreLocked();
         if (error instanceof CryptoError) throw new WrongPasswordError();
         throw error;
       }
       if (this.#generation !== generation) throw new VaultLockedError();
-      const opened = keys;
-      this.#closeSession();
-      this.#session = {
-        userId: account.userId,
-        email: account.email,
-        role: account.role,
-        settings: sync.account.settings,
-        keys: opened,
-        protectedUserKey: sync.account.protectedUserKey,
-        revision: sync.revision,
-        items: new Map(sync.items.map((r) => [r.id, decryptItem(opened, account.userId, r)])),
-        folders: new Map(sync.folders.map((r) => [r.id, decryptFolder(opened, account.userId, r)])),
-        online: true,
+      this.#adopt(
+        loaded,
+        loaded.account,
+        loaded.revision,
+        loaded.items,
+        loaded.folders,
+        keys,
         token,
-        conflictToken: {},
-      };
+        loaded.online,
+      );
       adopted = true;
-      this.#lastActivity = this.#clock.now();
-      this.#armLockTimer();
-      this.#syncTimer = this.#clock.setInterval(() => {
-        // a timer delayed by sleep must lock, not sync with an expired deadline
-        if (this.#deadlinePassed()) this.lock("timeout");
-        else void this.#sync().catch(() => {});
-      }, this.#syncIntervalMs);
-      this.#publish();
     } finally {
       if (encKey) wipe(encKey);
       if (keys && !adopted) {
@@ -753,6 +836,73 @@ export class VaultStore {
       }
       if (this.#openingGeneration === generation) this.#openingGeneration = null;
     }
+  }
+
+  /**
+   * The one place a session is built from server or cached records: swaps in the session, starts
+   * the timers and publishes. Takes ownership of `keys`.
+   */
+  #adopt(
+    meta: { userId: string; email: string; role: Role },
+    account: SyncAccount,
+    revision: number,
+    items: ItemRecord[],
+    folders: FolderRecord[],
+    keys: AccountKeys,
+    token: string,
+    online: boolean,
+  ): void {
+    const decryptedItems = new Map(
+      items.map((r) => [r.id, decryptItem(keys, meta.userId, r)] as const),
+    );
+    const decryptedFolders = new Map(
+      folders.map((r) => [r.id, decryptFolder(keys, meta.userId, r)] as const),
+    );
+    this.#closeSession();
+    const session: Session = {
+      userId: meta.userId,
+      email: meta.email,
+      role: meta.role,
+      settings: account.settings,
+      account,
+      records: this.#cache ? mirrorOf(items, folders) : null,
+      keys,
+      protectedUserKey: account.protectedUserKey,
+      revision,
+      items: decryptedItems,
+      folders: decryptedFolders,
+      online,
+      token,
+      conflictToken: {},
+    };
+    this.#session = session;
+    this.#lastActivity = this.#clock.now();
+    this.#armLockTimer();
+    if (this.#syncIntervalMs > 0) {
+      this.#syncTimer = this.#clock.setInterval(() => {
+        // a timer delayed by sleep must lock, not sync with an expired deadline
+        if (this.#deadlinePassed()) this.lock("timeout");
+        else void this.#sync().catch(() => {});
+      }, this.#syncIntervalMs);
+    }
+    if (online) this.#saveCache(session);
+    this.#publish();
+  }
+
+  /** Best effort: a failing cache write must never fail an operation the server already accepted. */
+  #saveCache(session: Session): void {
+    if (!this.#cache || !session.records) return;
+    try {
+      this.#cache.save({
+        userId: session.userId,
+        email: session.email,
+        role: session.role,
+        account: { ...session.account, settings: session.settings },
+        revision: session.revision,
+        items: [...session.records.items.values()],
+        folders: [...session.records.folders.values()],
+      });
+    } catch {}
   }
 
   /** Shared sync run; resolves true only when a response was applied to the current session. */
@@ -829,6 +979,11 @@ export class VaultStore {
       session.folders = folders;
     }
     // Settings written locally while this request was in flight are newer than the response.
+    if (session.records) session.records = mergeSync(session.records, response);
+    // the account block is adopted only when it is not an echo of our own password change
+    if (response.account.protectedUserKey === session.protectedUserKey) {
+      session.account = response.account;
+    }
     const keepLocalSettings = this.#settingsWrites !== settingsWritesAtStart;
     const timeoutChanged =
       !keepLocalSettings &&
@@ -837,6 +992,7 @@ export class VaultStore {
     session.revision = response.revision;
     session.online = true;
     if (timeoutChanged) this.#armLockTimer();
+    this.#saveCache(session);
     this.#publish();
     return true;
   }
