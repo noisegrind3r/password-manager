@@ -49,7 +49,7 @@ export type ControllerPorts = {
   /** Task 5 wires the offscreen clipboard. */
   copy(text: string): Promise<void>;
   /** The offscreen clipboard has cleared itself; close its document. */
-  clipboardDone(): Promise<void>;
+  clipboardDone(seq: number): Promise<void>;
   fill(itemId: string, tabId: number): Promise<FillOutcome>;
   /** schedule.ts */
   onUnlockedChange(unlocked: boolean, lockTimeoutMinutes: number | null): void;
@@ -219,7 +219,7 @@ export class ExtensionController {
       case "setServer":
         return this.#setServer(request.url);
       case "offscreenDone":
-        await this.#ports.clipboardDone();
+        await this.#ports.clipboardDone(request.seq);
         return OK;
     }
   }

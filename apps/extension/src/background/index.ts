@@ -25,7 +25,7 @@ const ports: ControllerPorts = {
   now: () => Date.now(),
   activeTab,
   copy: (text) => clipboard.copy(text),
-  clipboardDone: () => clipboard.done(),
+  clipboardDone: (seq) => clipboard.done(seq),
   fill: async (itemId, tabId) => (await filler()).fill(itemId, tabId),
   onUnlockedChange: createSchedule(chrome),
   openTab: async (url) => {

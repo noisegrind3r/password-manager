@@ -67,7 +67,7 @@ function stubPorts(overrides: Partial<ControllerPorts> = {}) {
     now: () => Date.now(),
     activeTab: vi.fn(async () => TAB),
     copy: vi.fn(async (_text: string) => {}),
-    clipboardDone: vi.fn(async () => {}),
+    clipboardDone: vi.fn(async (_seq: number) => {}),
     fill: vi.fn(async () => ({ ok: false as const, error: "not_fillable" as const })),
     onUnlockedChange: vi.fn(),
     openTab: vi.fn(async () => {}),

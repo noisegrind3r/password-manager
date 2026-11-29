@@ -30,7 +30,7 @@ export const Request = z.discriminatedUnion("type", [
   z.object({ type: z.literal("fill"), id, tabId: z.number().int().nonnegative() }),
   z.object({ type: z.literal("getSettings") }),
   z.object({ type: z.literal("setServer"), url: z.string().min(1).max(2000) }),
-  z.object({ type: z.literal("offscreenDone") }),
+  z.object({ type: z.literal("offscreenDone"), seq: z.number().int().nonnegative() }),
 ]);
 export type Request = z.infer<typeof Request>;
 

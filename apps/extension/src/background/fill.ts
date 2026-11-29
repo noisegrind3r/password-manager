@@ -15,7 +15,7 @@ import type { Credentials, FillOutcome } from "./controller";
 export type { ScoutReport };
 
 type InjectionResult = chrome.scripting.InjectionResult<unknown>;
-export type FrameReport = ScoutReport & { frameId: number };
+export type FrameReport = ScoutReport & { frameId: number; documentId?: string };
 type UriRule = { uri: string; match: "domain" | "host" | "exact" };
 
 const ScoutSchema = z.object({
@@ -30,7 +30,11 @@ export function chooseFrame(
   reports: FrameReport[],
   uri: UriRule,
 ):
-  | { frameId: number; expected: { origin: string; pathname: string | null } }
+  | {
+      frameId: number;
+      documentId?: string;
+      expected: { origin: string; pathname: string | null };
+    }
   | { error: "no_fields" | "origin_mismatch" } {
   const candidates = reports.filter((r) => r.hasUsername || r.hasPassword);
   if (candidates.length === 0) return { error: "no_fields" };
@@ -46,6 +50,7 @@ export function chooseFrame(
   const target = uri.match === "exact" ? parseItemUri(uri.uri) : null;
   return {
     frameId: best.frameId,
+    ...(best.documentId === undefined ? {} : { documentId: best.documentId }),
     expected: { origin: best.origin, pathname: target ? target.pathname : null },
   };
 }
@@ -129,7 +134,11 @@ export function createFiller(deps: FillerDeps): {
     for (const r of scouted) {
       const parsed = ScoutSchema.safeParse(r.result);
       if (parsed.success && typeof r.frameId === "number") {
-        reports.push({ ...parsed.data, frameId: r.frameId });
+        reports.push({
+          ...parsed.data,
+          frameId: r.frameId,
+          ...(typeof r.documentId === "string" ? { documentId: r.documentId } : {}),
+        });
       }
     }
 
@@ -139,7 +148,10 @@ export function createFiller(deps: FillerDeps): {
     let inserted: InjectionResult[];
     try {
       inserted = await api.scripting.executeScript({
-        target: { tabId, frameIds: [chosen.frameId] },
+        // pinned to the scouted document so a navigation in between cannot redirect the fill
+        target: chosen.documentId
+          ? { tabId, documentIds: [chosen.documentId] }
+          : { tabId, frameIds: [chosen.frameId] },
         func: (expected: unknown, values: unknown) =>
           (
             globalThis as unknown as {
