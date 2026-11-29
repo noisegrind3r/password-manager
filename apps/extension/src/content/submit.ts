@@ -4,7 +4,6 @@ import type { ContentRequest } from "../shared/content-messages";
 const DEDUPE_MS = 1000;
 const MAX_LENGTH = 1000;
 const BUTTONS = "button, input[type=submit], [role=button]";
-
 type Scope = HTMLFormElement | Document;
 
 function passwords(scope: Scope): HTMLInputElement[] {
@@ -46,6 +45,18 @@ function messageFor(doc: Document, scope: Scope): ContentRequest | null {
     password,
     ...(newPassword ? { newPassword } : {}),
   };
+}
+
+/**
+ * The control a click submits with: a submit `<button>` (no type or type=submit), an
+ * `input[type=submit]` or a `[role=button]`; never anything inside a `<button type="button">`
+ * or `type="reset"`, such as a show-password toggle.
+ */
+function submitControl(target: Element | null): Element | null {
+  const control = target?.closest(BUTTONS);
+  if (!control) return null;
+  const button = control.closest("button");
+  return button && button.type !== "submit" ? null : control;
 }
 
 function scopeOf(doc: Document, el: Element): Scope {
@@ -91,7 +102,7 @@ export function watchSubmits(doc: Document, send: (msg: ContentRequest) => void)
     else if (passwords(scope).length === 0) report(scope, "firstStep");
   };
   const onClick = (e: MouseEvent) => {
-    const button = origin(e)?.closest(BUTTONS);
+    const button = submitControl(origin(e));
     if (!e.isTrusted || !button) return;
     const scope = scopeOf(doc, button);
     // a click submits a login only inside a form; a first step may be any page

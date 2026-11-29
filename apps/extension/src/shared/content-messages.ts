@@ -28,6 +28,29 @@ export type ContentSender = {
   origin: string;
 };
 
+/** about:blank and about:srcdoc frames run under the origin of the document that created them. */
+const INHERITING_FRAME = /^about:(blank|srcdoc)([?#]|$)/;
+
+function httpOrigin(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const parsed = new URL(value);
+    const http = parsed.protocol === "http:" || parsed.protocol === "https:";
+    return http && parsed.origin === value ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** An about:blank/srcdoc frame is identified by the http(s) origin Chrome reports for it. */
+function inheritingFrame(
+  senderOrigin: string | undefined,
+  frame: { tabId: number; frameId: number; documentId: string },
+): ContentSender | null {
+  const origin = httpOrigin(senderOrigin);
+  return origin ? { ...frame, url: `${origin}/`, origin } : null;
+}
+
 /** Returns the verified identity of a content script on a web page, or null for anything else. */
 export function contentSender(
   sender: chrome.runtime.MessageSender,
@@ -40,6 +63,13 @@ export function contentSender(
   if (typeof sender.frameId !== "number") return null;
   if (typeof sender.documentId !== "string") return null;
   if (typeof sender.url !== "string" || sender.url.startsWith(extensionOrigin)) return null;
+  if (INHERITING_FRAME.test(sender.url)) {
+    return inheritingFrame(sender.origin, {
+      tabId,
+      frameId: sender.frameId,
+      documentId: sender.documentId,
+    });
+  }
   let parsed: URL;
   try {
     parsed = new URL(sender.url);

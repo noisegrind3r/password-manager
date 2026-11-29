@@ -100,6 +100,24 @@ describe("watchSubmits", () => {
     expect(sent).toHaveLength(1);
   });
 
+  test("a type=button click is not a submit; the submit button still is", async () => {
+    const sent = setup(`
+      <form>
+        <input id="u" autocomplete="username">
+        <input id="p" type="password">
+        <button id="eye" type="button">Show</button>
+        <button id="go">Sign in</button>
+      </form>`);
+    await userEvent.type(input("u"), "alice");
+    await userEvent.type(input("p"), "s3cret");
+    await userEvent.click(document.getElementById("eye") as HTMLElement);
+    await settle();
+    expect(sent).toEqual([]);
+    await userEvent.click(document.getElementById("go") as HTMLElement);
+    await settle();
+    expect(sent).toEqual([{ type: "submitted", username: "alice", password: "s3cret" }]);
+  });
+
   test("an empty password sends nothing", async () => {
     const sent = setup(LOGIN);
     await userEvent.type(input("u"), "alice");
