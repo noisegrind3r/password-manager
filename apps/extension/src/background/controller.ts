@@ -48,7 +48,8 @@ export type ControllerPorts = {
   activeTab(tabId?: number): Promise<{ id: number; url: string } | null>;
   /** Task 5 wires the offscreen clipboard. */
   copy(text: string): Promise<void>;
-  /** Task 5. */
+  /** The offscreen clipboard has cleared itself; close its document. */
+  clipboardDone(): Promise<void>;
   fill(itemId: string, tabId: number): Promise<FillOutcome>;
   /** schedule.ts */
   onUnlockedChange(unlocked: boolean, lockTimeoutMinutes: number | null): void;
@@ -101,6 +102,11 @@ export class ExtensionController {
     const controller = new ExtensionController(storage, ports);
     await controller.#open();
     await controller.#effects;
+    if (controller.#store?.getSnapshot().state !== "unlocked") {
+      // a sync alarm from a previous browser session, or keys left without a usable server
+      ports.onUnlockedChange(false, null);
+      await storage.clearKeys().catch(() => {});
+    }
     return controller;
   }
 
@@ -213,7 +219,8 @@ export class ExtensionController {
       case "setServer":
         return this.#setServer(request.url);
       case "offscreenDone":
-        return OK; // Task 5
+        await this.#ports.clipboardDone();
+        return OK;
     }
   }
 

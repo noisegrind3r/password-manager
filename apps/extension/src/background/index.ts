@@ -1,6 +1,8 @@
 import { initCrypto } from "@pm/crypto";
 import type { Failure } from "../shared/messages";
+import { createClipboard } from "./clipboard";
 import { type ControllerPorts, ExtensionController } from "./controller";
+import { createFiller } from "./fill";
 import { route } from "./router";
 import { createSchedule } from "./schedule";
 import { openStorage } from "./storage";
@@ -16,14 +18,15 @@ async function activeTab(tabId?: number): Promise<{ id: number; url: string } | 
   return tab?.id !== undefined && tab.url !== undefined ? { id: tab.id, url: tab.url } : null;
 }
 
+const clipboard = createClipboard(chrome);
+
 const ports: ControllerPorts = {
   fetch: (input, init) => fetch(input, init),
   now: () => Date.now(),
   activeTab,
-  copy: async () => {
-    throw new Error("clipboard is not available yet"); // Task 5: offscreen clipboard
-  },
-  fill: async () => ({ ok: false, error: "not_fillable" }), // Task 5
+  copy: (text) => clipboard.copy(text),
+  clipboardDone: () => clipboard.done(),
+  fill: async (itemId, tabId) => (await filler()).fill(itemId, tabId),
   onUnlockedChange: createSchedule(chrome),
   openTab: async (url) => {
     await chrome.tabs.create({ url });
@@ -40,12 +43,33 @@ async function boot(): Promise<ExtensionController> {
 }
 
 // Started at load and awaited by every handler, so a woken worker answers once it has resumed.
-const ready = boot();
-ready.catch(() => {});
+// A failed boot is dropped so the next message or event tries again.
+let ready: Promise<ExtensionController> | null = null;
+function getReady(): Promise<ExtensionController> {
+  if (ready === null) {
+    const attempt = boot();
+    ready = attempt;
+    attempt.catch(() => {
+      if (ready === attempt) ready = null;
+    });
+  }
+  return ready;
+}
+getReady().catch(() => {});
+
+async function filler() {
+  const controller = await getReady();
+  return createFiller({
+    chrome,
+    controller,
+    copy: ports.copy,
+    now: ports.now,
+  });
+}
 
 // Listeners are registered synchronously at top level so Chrome can wake the worker for them.
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  ready
+  getReady()
     .then((controller) => route(message, sender, controller))
     .catch((): Failure => ({ ok: false, error: "unknown" }))
     .then(sendResponse);
@@ -54,10 +78,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 chrome.idle.onStateChanged.addListener((state) => {
   if (state === "idle" || state === "locked") {
-    ready.then((controller) => controller.lock()).catch(() => {});
+    getReady()
+      .then((controller) => controller.lock())
+      .catch(() => {});
   }
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === "sync") ready.then((controller) => controller.sync()).catch(() => {});
+  if (alarm.name === "sync")
+    getReady()
+      .then((controller) => controller.sync())
+      .catch(() => {});
 });
+
+chrome.commands.onCommand.addListener((command) => {
+  if (command === "fill-login")
+    filler()
+      .then((f) => f.fillActiveTab())
+      .catch(() => {});
+});
+
+// Exposed for E2E on the worker's own global; pages cannot reach it.
+(self as unknown as { pmFillActiveTab: () => Promise<void> }).pmFillActiveTab = async () =>
+  (await filler()).fillActiveTab();

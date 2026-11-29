@@ -67,6 +67,7 @@ function stubPorts(overrides: Partial<ControllerPorts> = {}) {
     now: () => Date.now(),
     activeTab: vi.fn(async () => TAB),
     copy: vi.fn(async (_text: string) => {}),
+    clipboardDone: vi.fn(async () => {}),
     fill: vi.fn(async () => ({ ok: false as const, error: "not_fillable" as const })),
     onUnlockedChange: vi.fn(),
     openTab: vi.fn(async () => {}),
@@ -382,5 +383,29 @@ describe("ExtensionController", () => {
       ok: true,
       twoFactor: { methods: ["recovery"], webauthnOnly: false },
     });
+  });
+});
+
+describe("ExtensionController boot cleanup", () => {
+  const env = useServer();
+
+  test("a signed-out start clears stale session keys and the sync alarm", async () => {
+    const local = fakeStorageArea({ serverUrl: env.server.url });
+    const session = fakeStorageArea({ keys: { stale: true } });
+    const ports = stubPorts();
+    const storage = await openStorage({ local, session });
+    await ExtensionController.create(storage, ports);
+    expect(ports.onUnlockedChange).toHaveBeenCalledWith(false, null);
+    expect(session.data.keys).toBeUndefined();
+  });
+
+  test("a start without a server URL clears stale session keys and the sync alarm", async () => {
+    const local = fakeStorageArea();
+    const session = fakeStorageArea({ keys: { stale: true } });
+    const ports = stubPorts();
+    const storage = await openStorage({ local, session });
+    await ExtensionController.create(storage, ports);
+    expect(ports.onUnlockedChange).toHaveBeenCalledWith(false, null);
+    expect(session.data.keys).toBeUndefined();
   });
 });
