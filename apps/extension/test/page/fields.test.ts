@@ -88,3 +88,22 @@ describe("insert", () => {
     ).toEqual([]);
   });
 });
+
+test("a header search box is never the username on a page without a password", () => {
+  document.body.innerHTML = `
+    <header role="search"><input type="text" name="q"></header>
+    <search><input type="text" name="q2"></search>
+    <input type="search" name="q3">
+    <input type="text" name="comment">`;
+  expect(findFields(document)).toEqual({ username: null, password: null });
+});
+
+test("a hinted input is the username on a page without a password", () => {
+  document.body.innerHTML = `<input type="text" name="q"><input type="text" name="login">`;
+  expect(findFields(document).username?.name).toBe("login");
+});
+
+test("type=email counts without hints", () => {
+  document.body.innerHTML = `<input type="text" name="q"><input type="email" name="x">`;
+  expect(findFields(document).username?.type).toBe("email");
+});

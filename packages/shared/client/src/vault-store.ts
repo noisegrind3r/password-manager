@@ -251,6 +251,11 @@ export class VaultStore {
   }
 
   lock(reason: LockReason = "manual"): void {
+    // A pending or completing two-factor sign-in has no session to lock; an idle or screen-lock
+    // event must not throw it away (the user is typing the code). cancelSignIn() abandons it.
+    const signingIn =
+      this.#pendingEncKey !== null || this.#completingGeneration === this.#generation;
+    if (!this.#session && signingIn) return;
     this.#generation += 1;
     this.#discardPending();
     if (!this.#session) return;

@@ -188,6 +188,28 @@ describe("auto-lock", () => {
 });
 
 describe("concurrency", () => {
+  test("lock() while a two-factor sign-in waits keeps it pending", async () => {
+    const setup = await signedInClient(env);
+    const { secret } = await enableTotp(setup.api, env.serverClock);
+    const store = makeClient(env).store;
+    const result = await store.signIn(setup.email, setup.password, DEVICE);
+    if (result.status !== "two_factor_required") throw new Error("expected a challenge");
+    store.lock("timeout");
+    expect(store.isSignInPending()).toBe(true);
+    const code = await currentCode(secret, env.serverClock);
+    await store.completeTwoFactor(result.challengeToken, { method: "totp", code });
+    expect(store.getSnapshot().state).toBe("unlocked");
+  });
+
+  test("lock() during an unlock still aborts it", async () => {
+    const a = await signedInClient(env);
+    a.store.lock();
+    const unlocking = a.store.unlock(a.password);
+    a.store.lock("timeout");
+    await unlocking.catch(() => {});
+    expect(a.store.getSnapshot().state).toBe("locked");
+  });
+
   test("concurrent unlocks yield one session and no sync after lock", async () => {
     let requests = 0;
     const counting: typeof fetch = (input, init) => {

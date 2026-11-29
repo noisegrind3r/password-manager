@@ -29,6 +29,25 @@ export function isVisible(el: HTMLInputElement): boolean {
 /** An input without a type attribute is a text input. */
 const USERNAME_INPUTS = "input:not([type]), input[type=text], input[type=email], input[type=tel]";
 
+const USERNAME_HINTS = ["user", "login", "email"];
+
+/** Inputs that are search boxes, never usernames. */
+export function isSearchField(el: HTMLInputElement): boolean {
+  return el.type === "search" || el.closest("[role=search], search") !== null;
+}
+
+function hints(el: HTMLInputElement): string {
+  return `${el.name} ${el.id} ${el.placeholder}`.toLowerCase();
+}
+
+function looksLikeUsername(el: HTMLInputElement): boolean {
+  if (isSearchField(el)) return false;
+  const t = tokens(el);
+  if (t.includes("username") || t.includes("email") || el.type === "email") return true;
+  const h = hints(el);
+  return USERNAME_HINTS.some((word) => h.includes(word));
+}
+
 function tokens(el: HTMLInputElement): string[] {
   return el.autocomplete.toLowerCase().split(/\s+/).filter(Boolean);
 }
@@ -39,6 +58,7 @@ function inputs(root: ParentNode, selector: string): HTMLInputElement[] {
 
 function hinted(root: ParentNode): HTMLInputElement | null {
   const found = inputs(root, "input").find((el) => {
+    if (isSearchField(el)) return false;
     const t = tokens(el);
     return t.includes("username") || t.includes("email");
   });
@@ -52,13 +72,13 @@ export function findFields(doc: Document): {
   const passwords = inputs(doc, "input[type=password]");
   const password = passwords.find((el) => tokens(el).includes("current-password")) ?? passwords[0];
   if (!password) {
-    const username = hinted(doc) ?? inputs(doc, USERNAME_INPUTS)[0] ?? null;
+    const username = inputs(doc, USERNAME_INPUTS).find(looksLikeUsername) ?? null;
     return { username, password: null };
   }
   const scope: ParentNode = password.form ?? doc;
   let username = hinted(scope);
   if (!username) {
-    const candidates = inputs(doc, USERNAME_INPUTS);
+    const candidates = inputs(doc, USERNAME_INPUTS).filter((el) => !isSearchField(el));
     for (const el of candidates) {
       if (el.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING) username = el;
     }

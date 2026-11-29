@@ -130,9 +130,10 @@ export class ExtensionController {
     }
   }
 
-  /** Idle or screen lock. */
+  /** Idle or screen lock: only an open vault is locked; a pending sign-in is left alone. */
   async lock(): Promise<void> {
-    this.#store?.lock("timeout");
+    const store = this.#store;
+    if (store?.getSnapshot().state === "unlocked") store.lock("timeout");
     await this.#effects;
   }
 
@@ -348,6 +349,8 @@ export class ExtensionController {
     this.#unsubscribe = null;
     this.#store = null;
     this.#pending = null;
+    this.#syncing = null;
+    this.#syncedAt = Number.NEGATIVE_INFINITY;
     this.#lastState = null;
     this.#lastMinutes = null;
     const serverUrl = this.#storage.serverUrl();

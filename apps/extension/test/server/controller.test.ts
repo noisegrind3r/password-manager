@@ -386,6 +386,63 @@ describe("ExtensionController", () => {
     });
   });
 
+  test("an idle lock during a pending two-factor sign-in keeps it", async () => {
+    const { email } = await registerWithItem(env.server);
+    const owner = plainClient(env.server);
+    await owner.store.signIn(email, PASSWORD, { name: "Vitest", type: "web" });
+    const { secret } = await owner.api.totpSetup();
+    const params = parseTotpSecret(secret);
+    await owner.api.totpConfirm((await totpNow(params, env.serverClock.now)).code);
+    env.serverClock.now += 30_000;
+    await owner.store.signOut();
+
+    const { controller: c } = await setup(env);
+    expect(await c.handle({ type: "signIn", email, password: PASSWORD })).toMatchObject({
+      ok: true,
+      twoFactor: expect.anything(),
+    });
+    await c.lock();
+    expect(await c.handle({ type: "getState" })).toMatchObject({
+      state: { view: "two-factor" },
+    });
+    const { code } = await totpNow(params, env.serverClock.now);
+    expect(await c.handle({ type: "twoFactor", method: "totp", code })).toEqual({ ok: true });
+    expect(await c.handle({ type: "getState" })).toMatchObject({
+      ok: true,
+      state: { view: "unlocked", email },
+    });
+  });
+
+  test("idle lock clears the parked keys from session storage", async () => {
+    const { email } = await registerWithItem(env.server);
+    const { session, storage, controller: c } = await setup(env);
+    await c.handle({ type: "signIn", email, password: PASSWORD });
+    await storage.flush();
+    expect(session.data.keys).toBeDefined();
+    await c.lock();
+    await storage.flush();
+    expect(session.data.keys).toBeUndefined();
+  });
+
+  test("setServer refuses a URL with credentials", async () => {
+    const { controller: c } = await setup(env);
+    expect(await c.handle({ type: "setServer", url: "https://user:pw@example.com" })).toEqual({
+      ok: false,
+      error: "invalid_server",
+    });
+  });
+
+  test("a worker restart with parked keys sets the idle interval again", async () => {
+    const { email } = await registerWithItem(env.server);
+    const { local, session, storage, controller: a } = await setup(env);
+    await a.handle({ type: "signIn", email, password: PASSWORD });
+    await storage.flush();
+    const ports = stubPorts();
+    const b = await ExtensionController.create(await openStorage({ local, session }), ports);
+    expect(await b.handle({ type: "getState" })).toMatchObject({ state: { view: "unlocked" } });
+    expect(ports.onUnlockedChange).toHaveBeenCalledWith(true, expect.any(Number));
+  });
+
   test("an account with WebAuthn only reports webauthnOnly", async () => {
     const { email } = await registerWithItem(env.server);
     // The server's soft authenticator is not reachable from this package (see the task report),

@@ -23,7 +23,7 @@ export default defineConfig({
       stdout: "pipe",
     },
     {
-      command: "pnpm exec vite build && pnpm exec vite preview",
+      command: "node e2e/clean-vite-lock.mjs && pnpm exec vite build && pnpm exec vite preview",
       url: `http://localhost:${WEB_PORT}`,
       reuseExistingServer: false,
       timeout: 180_000,
