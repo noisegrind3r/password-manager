@@ -139,7 +139,7 @@ const API_TIMEOUT_MS = 8000;
 const SYNC_COOLDOWN_MS = 3000;
 const Health = z.object({ status: z.literal("ok") });
 const OK = { ok: true } as const;
-const CLOSE: ToContent = { type: "closeInline" };
+const closeCommand = (s: { nonce: string }): ToContent => ({ type: "closeInline", nonce: s.nonce });
 const failure = (error: ErrorCode): Failure => ({ ok: false, error });
 
 /**
@@ -212,7 +212,7 @@ export class ExtensionController {
           return { ok: true, nonce: null };
         }
         // a replaced session is the same frame reopening: its nonce is dropped, and no
-        // closeInline is sent (nonce-less, it could race this reply and close the new list)
+        // closeInline is sent (the frame already shows, or is about to show, the new list)
         const { session } = this.#tabs.openSession({
           tabId,
           frameId: sender.frameId,
@@ -248,7 +248,7 @@ export class ExtensionController {
 
   /** chrome.tabs.onRemoved: the tab's memory goes, its sessions are closed. */
   forgetTab(tabId: number): void {
-    for (const s of this.#tabs.forgetTab(tabId)) this.#ports.toContent(s, CLOSE);
+    for (const s of this.#tabs.forgetTab(tabId)) this.#ports.toContent(s, closeCommand(s));
   }
 
   /** For fill.ts: the first-step username of the tab, if it was given on this page's site. */
@@ -398,14 +398,14 @@ export class ExtensionController {
       case "inlineUnlock":
         return { ok: true, opened: await this.#ports.openPopup() };
       case "inlineResize":
-        this.#ports.toContent(s, { type: "resizeInline", height: request.height });
+        this.#ports.toContent(s, { type: "resizeInline", nonce: s.nonce, height: request.height });
         return OK;
     }
   }
 
   #close(s: InlineSession): void {
     this.#tabs.closeSession(s.nonce);
-    this.#ports.toContent(s, CLOSE);
+    this.#ports.toContent(s, closeCommand(s));
   }
 
   #closeOnSuccess<T extends { ok: boolean }>(s: InlineSession, outcome: T): T {
@@ -709,7 +709,7 @@ export class ExtensionController {
     this.#lastMinutes = null;
     if (previous === "unlocked") {
       // lock or sign-out: every list and banner closes, the tab memory is forgotten
-      for (const s of this.#tabs.clear()) this.#ports.toContent(s, CLOSE);
+      for (const s of this.#tabs.clear()) this.#ports.toContent(s, closeCommand(s));
     }
     this.#effect(async () => {
       await this.#storage.clearKeys().catch(() => {});

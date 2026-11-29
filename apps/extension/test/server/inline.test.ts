@@ -162,7 +162,7 @@ describe("inline sessions and saving", () => {
     expect(answer).toEqual(OK);
     expect(ports.toContent).toHaveBeenCalledWith(
       expect.objectContaining({ nonce, documentId: "DOC-1" }),
-      { type: "closeInline" },
+      { type: "closeInline", nonce },
     );
     expect(await c.handleContent({ type: "pendingSave" }, frame())).toEqual({
       ok: true,
@@ -334,12 +334,25 @@ describe("inline sessions and saving", () => {
     ] as const) {
       expect(ports.toContent).toHaveBeenCalledWith(expect.objectContaining({ nonce, documentId }), {
         type: "closeInline",
+        nonce,
       });
       expect(await c.handle({ type: "inlineContext", nonce: nonce ?? "" }, fromTab())).toEqual({
         ok: false,
         error: "inline_expired",
       });
     }
+  });
+
+  test("a resize goes to the session frame and carries the session nonce", async () => {
+    const email = await register(env.server);
+    const { c, ports } = await setup(env, email);
+    const nonce = await open(c, "login", frame(3, "DOC-3"));
+    if (!nonce) throw new Error("expected a session");
+    expect(await c.handle({ type: "inlineResize", nonce, height: 180 }, fromTab())).toEqual(OK);
+    expect(ports.toContent).toHaveBeenCalledWith(
+      expect.objectContaining({ tabId: TAB_ID, frameId: 3, documentId: "DOC-3" }),
+      { type: "resizeInline", nonce, height: 180 },
+    );
   });
 
   test("reopening a list in the same frame sends no closeInline and drops the old nonce", async () => {

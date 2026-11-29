@@ -15,7 +15,10 @@ export const ContentRequest = z.discriminatedUnion("type", [
 ]);
 export type ContentRequest = z.infer<typeof ContentRequest>;
 
-export type ToContent = { type: "closeInline" } | { type: "resizeInline"; height: number };
+/** Commands to the content script; each names the session whose iframe it applies to. */
+export type ToContent =
+  | { type: "closeInline"; nonce: string }
+  | { type: "resizeInline"; nonce: string; height: number };
 
 export type ContentSender = {
   tabId: number;
