@@ -5,6 +5,7 @@ export * from "./generator";
 export * from "./hibp";
 export * from "./id";
 export * from "./item-crypto";
+export * from "./match";
 export * from "./payload";
 export * from "./random";
 export * from "./strength";
