@@ -70,7 +70,12 @@ export function findFields(doc: Document): {
   password: HTMLInputElement | null;
 } {
   const passwords = inputs(doc, "input[type=password]");
-  const password = passwords.find((el) => tokens(el).includes("current-password")) ?? passwords[0];
+  // new-password inputs lose to any other password input; on a plain registration form every
+  // password is new, so the first one still comes back and stage-4a fill keeps working
+  const password =
+    passwords.find((el) => tokens(el).includes("current-password")) ??
+    passwords.find((el) => !isNewPassword(el)) ??
+    passwords[0];
   if (!password) {
     const username = inputs(doc, USERNAME_INPUTS).find(looksLikeUsername) ?? null;
     return { username, password: null };
@@ -96,6 +101,16 @@ export function scout(): ScoutReport {
   };
 }
 
+/** Sets the value through the native setter so framework-controlled inputs notice it. */
+function write(el: HTMLInputElement, value: string): boolean {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  if (!setter) return false;
+  setter.call(el, value);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+  return true;
+}
+
 export function insert(
   expected: { origin: string; pathname: string | null },
   values: { username: string | null; password: string | null },
@@ -107,22 +122,89 @@ export function insert(
   if (typeof expected.pathname === "string" && location.pathname !== expected.pathname) {
     return { filled };
   }
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-  if (!setter) return { filled };
   const fields = findFields(document);
-  const write = (el: HTMLInputElement, value: string) => {
-    setter.call(el, value);
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-  };
-  if (fields.username && typeof values.username === "string") {
-    write(fields.username, values.username);
+  if (
+    fields.username &&
+    typeof values.username === "string" &&
+    write(fields.username, values.username)
+  ) {
     filled.push("username");
   }
-  if (fields.password && typeof values.password === "string") {
-    write(fields.password, values.password);
+  if (
+    fields.password &&
+    typeof values.password === "string" &&
+    write(fields.password, values.password)
+  ) {
     filled.push("password");
   }
   fields.password?.focus();
   return { filled };
+}
+
+export type FieldKind = "username" | "password" | "newPassword" | "otp";
+
+const MAX_CLASSIFIED = 20;
+
+export function isNewPassword(el: HTMLInputElement): boolean {
+  if (el.type !== "password") return false;
+  const t = tokens(el);
+  if (t.includes("new-password")) return true;
+  const h = hints(el);
+  if (["new", "confirm", "register", "signup"].some((word) => h.includes(word))) return true;
+  if (!el.form || t.includes("current-password")) return false;
+  const count = el.form.querySelectorAll("input[type=password]").length;
+  return count >= 2 && count <= 3;
+}
+
+export function isOtp(el: HTMLInputElement): boolean {
+  if (el.type === "password") return false;
+  if (tokens(el).includes("one-time-code")) return true;
+  const h = hints(el);
+  const hinted = ["otp", "totp", "2fa", "mfa", "code"].some((word) => h.includes(word));
+  return hinted && el.maxLength >= 6 && el.maxLength <= 8;
+}
+
+/** Every visible input the extension decorates, at most 20, in document order. */
+export function classify(doc: Document): { el: HTMLInputElement; kind: FieldKind }[] {
+  // one entry per element; later assignments win: newPassword > password > otp > username
+  const kinds = new Map<HTMLInputElement, FieldKind>();
+  const found = findFields(doc);
+  if (found.username) kinds.set(found.username, "username");
+  for (const el of inputs(doc, "input")) if (isOtp(el)) kinds.set(el, "otp");
+  if (found.password) kinds.set(found.password, "password");
+  for (const el of inputs(doc, "input[type=password]"))
+    if (isNewPassword(el)) kinds.set(el, "newPassword");
+  return Array.from(kinds, ([el, kind]) => ({ el, kind }))
+    .sort((a, b) =>
+      a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+    )
+    .slice(0, MAX_CLASSIFIED);
+}
+
+/** New-password inputs of the form containing the first one (or the document). */
+export function findNewPasswordFields(doc: Document): HTMLInputElement[] {
+  const all = inputs(doc, "input[type=password]").filter(isNewPassword);
+  const first = all[0];
+  if (!first) return [];
+  return first.form ? all.filter((el) => el.form === first.form) : all;
+}
+
+export function findOtpField(doc: Document): HTMLInputElement | null {
+  return inputs(doc, "input").find(isOtp) ?? null;
+}
+
+export function insertNewPassword(
+  expected: { origin: string },
+  password: string,
+): { filled: number } {
+  if (location.origin !== expected.origin) return { filled: 0 };
+  let filled = 0;
+  for (const el of findNewPasswordFields(document)) if (write(el, password)) filled++;
+  return { filled };
+}
+
+export function insertOtp(expected: { origin: string }, code: string): { filled: boolean } {
+  if (location.origin !== expected.origin) return { filled: false };
+  const el = findOtpField(document);
+  return { filled: el ? write(el, code) : false };
 }

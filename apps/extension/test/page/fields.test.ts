@@ -1,5 +1,14 @@
 import { beforeEach, describe, expect, test } from "vitest";
-import { findFields, insert, isVisible, scout } from "../../src/page/fields";
+import {
+  classify,
+  findFields,
+  insert,
+  insertNewPassword,
+  insertOtp,
+  isOtp,
+  isVisible,
+  scout,
+} from "../../src/page/fields";
 
 beforeEach(() => {
   document.body.innerHTML = "";
@@ -106,4 +115,65 @@ test("a hinted input is the username on a page without a password", () => {
 test("type=email counts without hints", () => {
   document.body.innerHTML = `<input type="text" name="q"><input type="email" name="x">`;
   expect(findFields(document).username?.type).toBe("email");
+});
+
+describe("classify and new page functions", () => {
+  test("registration form: two new-password inputs, no current password", () => {
+    document.body.innerHTML = `<form><input type="email" name="email">
+      <input type="password" name="password" autocomplete="new-password">
+      <input type="password" name="confirm"></form>`;
+    expect(classify(document).map((f) => f.kind)).toEqual([
+      "username",
+      "newPassword",
+      "newPassword",
+    ]);
+  });
+  test("change password: current + two new", () => {
+    document.body.innerHTML = `<form><input type="password" autocomplete="current-password" name="cur">
+      <input type="password" name="new1" autocomplete="new-password"><input type="password" name="new2" autocomplete="new-password"></form>`;
+    expect(classify(document).map((f) => f.kind)).toEqual([
+      "password",
+      "newPassword",
+      "newPassword",
+    ]);
+    expect(findFields(document).password?.name).toBe("cur");
+  });
+  test("otp by autocomplete and by hint+maxlength; a long 'code' field is not otp", () => {
+    document.body.innerHTML = `<input autocomplete="one-time-code" name="a"><input name="totp" maxlength="6">
+      <input name="promo_code" maxlength="20">`;
+    expect(
+      classify(document)
+        .filter((f) => f.kind === "otp")
+        .map((f) => f.el.name),
+    ).toEqual(["a", "totp"]);
+    expect(isOtp(document.querySelector<HTMLInputElement>("[name=totp]") as HTMLInputElement)).toBe(
+      true,
+    );
+    expect(
+      isOtp(document.querySelector<HTMLInputElement>("[name=promo_code]") as HTMLInputElement),
+    ).toBe(false);
+  });
+  test("classify caps at 20", () => {
+    document.body.innerHTML = Array.from(
+      { length: 30 },
+      (_, i) => `<input autocomplete="one-time-code" name="o${i}">`,
+    ).join("");
+    expect(classify(document).length).toBe(20);
+  });
+  test("insertNewPassword fills both new fields and fires input events", () => {
+    document.body.innerHTML = `<form><input type="password" autocomplete="new-password"><input type="password" autocomplete="new-password"></form>`;
+    const seen: string[] = [];
+    document.addEventListener("input", (e) => seen.push((e.target as HTMLInputElement).value));
+    expect(insertNewPassword({ origin: location.origin }, "G3n!")).toEqual({ filled: 2 });
+    expect(seen).toEqual(["G3n!", "G3n!"]);
+  });
+  test("insertNewPassword refuses another origin", () => {
+    document.body.innerHTML = `<input type="password" autocomplete="new-password">`;
+    expect(insertNewPassword({ origin: "https://evil.example" }, "x")).toEqual({ filled: 0 });
+  });
+  test("insertOtp", () => {
+    document.body.innerHTML = `<input autocomplete="one-time-code">`;
+    expect(insertOtp({ origin: location.origin }, "123456")).toEqual({ filled: true });
+    expect((document.querySelector("input") as HTMLInputElement).value).toBe("123456");
+  });
 });
