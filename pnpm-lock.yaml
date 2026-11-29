@@ -198,6 +198,73 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@24.19.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
+  apps/extension:
+    dependencies:
+      '@pm/api':
+        specifier: workspace:*
+        version: link:../../packages/shared/api
+      '@pm/client':
+        specifier: workspace:*
+        version: link:../../packages/shared/client
+      '@pm/crypto':
+        specifier: workspace:*
+        version: link:../../packages/shared/crypto
+      '@pm/ui':
+        specifier: workspace:*
+        version: link:../../packages/shared/ui
+      '@pm/vault':
+        specifier: workspace:*
+        version: link:../../packages/shared/vault
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@playwright/test':
+        specifier: 1.65.1
+        version: 1.65.1
+      '@pm/server':
+        specifier: workspace:*
+        version: link:../server
+      '@tailwindcss/vite':
+        specifier: 4.3.5
+        version: 4.3.5(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+      '@types/chrome':
+        specifier: 0.3.9
+        version: 0.3.9
+      '@types/react':
+        specifier: 19.3.3
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.3)
+      '@vitejs/plugin-react':
+        specifier: 6.3.0
+        version: 6.3.0(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+      '@vitest/browser':
+        specifier: 5.1.2
+        version: 5.1.2(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))(vitest@5.1.2)
+      '@vitest/browser-playwright':
+        specifier: 5.1.2
+        version: 5.1.2(playwright@1.65.1)(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))(vitest@5.1.2)
+      playwright:
+        specifier: 1.65.1
+        version: 1.65.1
+      tailwindcss:
+        specifier: 4.3.5
+        version: 4.3.5
+      tsx:
+        specifier: 4.23.15
+        version: 4.23.15
+      vite:
+        specifier: 8.4.0
+        version: 8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+
   apps/server:
     dependencies:
       '@fastify/rate-limit':
@@ -1779,6 +1846,9 @@ packages:
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
 
+  '@types/chrome@0.3.9':
+    resolution: {integrity: sha512-zZP3RKBKKMOid/kHMdZ2y86bufkh4MGGXa9PE/prbqZGWW4jp+2dFVf8ztUVO9QhwCz6Dy2VYQst3pgFjy2HzQ==}
+
   '@types/deep-eql@4.0.2':
     resolution: {integrity: sha512-c9h9dVVMigMPc4bwTvC5dxqtqJZwQPePsWjPlpSOnojbor6pGqdk541lfA7AqFQr5pB1BRdq0juY9db81BwyFw==}
 
@@ -1790,6 +1860,9 @@ packages:
 
   '@types/estree@1.0.11':
     resolution: {integrity: sha512-YBdNe5JcjYR0sPhJW1QIeRCmI11YhYvaRuGCs9+WCeTTb+Yhb2BE2XMe5/wAqF10FK5g3+q1PDhQABfT7aX0gg==}
+
+  '@types/har-format@1.2.16':
+    resolution: {integrity: sha512-fluxdy7ryD3MV6h8pTfTYpy/xQzCFC7m89nOH9y94cNqJ1mDIDPut7MnRHI3F6qRmh/cT2fUjG1MLdCNb4hE9A==}
 
   '@types/node@18.19.130':
     resolution: {integrity: sha512-GRaXQx6jGfL8sKfaIDD6OupbIHBr9jv7Jnaml9tB7l4v068PAOXqfcujMMo5PhbIs6ggR1XODELqahT2R8v0fg==}
@@ -4465,6 +4538,10 @@ snapshots:
       '@types/deep-eql': 4.0.2
       assertion-error: 2.0.1
 
+  '@types/chrome@0.3.9':
+    dependencies:
+      '@types/har-format': 1.2.16
+
   '@types/deep-eql@4.0.2': {}
 
   '@types/docker-modem@3.0.6':
@@ -4479,6 +4556,8 @@ snapshots:
       '@types/ssh2': 1.15.6
 
   '@types/estree@1.0.11': {}
+
+  '@types/har-format@1.2.16': {}
 
   '@types/node@18.19.130':
     dependencies:

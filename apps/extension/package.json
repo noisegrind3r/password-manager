@@ -1,0 +1,37 @@
+{
+  "name": "@pm/extension",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build && vite build -c vite.page.config.ts",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@pm/api": "workspace:*",
+    "@pm/client": "workspace:*",
+    "@pm/crypto": "workspace:*",
+    "@pm/ui": "workspace:*",
+    "@pm/vault": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@pm/server": "workspace:*",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/chrome": "0.3.9",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "@vitest/browser": "5.1.2",
+    "@vitest/browser-playwright": "5.1.2",
+    "playwright": "1.65.1",
+    "tailwindcss": "4.3.5",
+    "tsx": "4.23.15",
+    "vite": "8.4.0"
+  }
+}
