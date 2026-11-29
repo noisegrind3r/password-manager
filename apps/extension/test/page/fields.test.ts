@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import {
   classify,
   findFields,
+  findNewPasswordFields,
   insert,
   insertNewPassword,
   insertOtp,
@@ -137,6 +138,40 @@ describe("classify and new page functions", () => {
       "newPassword",
     ]);
     expect(findFields(document).password?.name).toBe("cur");
+  });
+  test("change password without autocomplete tokens: the first of three is the current one", () => {
+    document.body.innerHTML = `<form><input type="password" name="pass1">
+      <input type="password" name="pass2"><input type="password" name="pass3"></form>`;
+    expect(classify(document).map((f) => [f.el.name, f.kind])).toEqual([
+      ["pass1", "password"],
+      ["pass2", "newPassword"],
+      ["pass3", "newPassword"],
+    ]);
+    expect(findFields(document).password?.name).toBe("pass1");
+    expect(findNewPasswordFields(document).map((el) => el.name)).toEqual(["pass2", "pass3"]);
+  });
+  test("current/old hints are never new; a new hint on the first of three still is", () => {
+    const kinds = () => classify(document).map((f) => [f.el.name || f.el.id, f.kind]);
+    document.body.innerHTML = `<form><input type="password" name="old_password">
+      <input type="password" name="password"><input type="password" name="password2"></form>`;
+    expect(kinds()).toEqual([
+      ["old_password", "password"],
+      ["password", "newPassword"],
+      ["password2", "newPassword"],
+    ]);
+    document.body.innerHTML = `<form><input type="password" name="new_password">
+      <input type="password" name="confirm"><input type="password" id="currentPassword"></form>`;
+    expect(kinds()).toEqual([
+      ["new_password", "newPassword"],
+      ["confirm", "newPassword"],
+      ["currentPassword", "password"],
+    ]);
+  });
+  test("findNewPasswordFields: a formless field does not pull in another form's fields", () => {
+    document.body.innerHTML = `<input type="password" name="lone" autocomplete="new-password">
+      <form><input type="password" name="f1" autocomplete="new-password">
+      <input type="password" name="f2" autocomplete="new-password"></form>`;
+    expect(findNewPasswordFields(document).map((el) => el.name)).toEqual(["lone"]);
   });
   test("otp by autocomplete and by hint+maxlength; a long 'code' field is not otp", () => {
     document.body.innerHTML = `<input autocomplete="one-time-code" name="a"><input name="totp" maxlength="6">

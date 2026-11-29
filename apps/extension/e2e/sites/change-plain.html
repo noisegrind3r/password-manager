@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Change password fixture without autocomplete tokens</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <form id="change">
+      <input id="p1" name="pass1" type="password" />
+      <input id="p2" name="pass2" type="password" />
+      <input id="p3" name="pass3" type="password" />
+      <button type="submit">Сменить пароль</button>
+    </form>
+    <script>
+      document.getElementById("change").addEventListener("submit", (e) => {
+        e.preventDefault();
+        location.href = "inline-login.html?done=1";
+      });
+    </script>
+  </body>
+</html>

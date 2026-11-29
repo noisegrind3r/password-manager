@@ -34,9 +34,10 @@ function messageFor(doc: Document, scope: Scope): ContentRequest | null {
     return username ? { type: "firstStep", username } : null;
   }
   const filled = all.filter((el) => el.value.length > 0);
-  const password = pickPassword(filled)?.value;
+  const chosen = pickPassword(filled);
+  const password = chosen?.value;
   if (!password || password.length > MAX_LENGTH) return null;
-  const newPassword = filled.find(isNewPassword)?.value;
+  const newPassword = filled.find((el) => el !== chosen && isNewPassword(el))?.value;
   if (newPassword && newPassword.length > MAX_LENGTH) return null;
   const username = usernameValue(doc);
   return {

@@ -80,6 +80,22 @@ describe("watchSubmits", () => {
     ]);
   });
 
+  test("a change form without autocomplete tokens sends the old password and the new one", async () => {
+    const sent = setup(`
+      <form>
+        <input id="c" type="password" name="pass1">
+        <input id="n1" type="password" name="pass2">
+        <input id="n2" type="password" name="pass3">
+        <button id="go" type="submit">Change</button>
+      </form>`);
+    await userEvent.type(input("c"), "old-pass");
+    await userEvent.type(input("n1"), "new-pass");
+    await userEvent.type(input("n2"), "new-pass");
+    await userEvent.click(document.getElementById("go") as HTMLElement);
+    await settle();
+    expect(sent).toEqual([{ type: "submitted", password: "old-pass", newPassword: "new-pass" }]);
+  });
+
   test("a filled login on a page without a password field sends firstStep on Enter", async () => {
     const sent = setup(`<div><input id="e" type="email"></div>`);
     await userEvent.type(input("e"), "carol@example.com");

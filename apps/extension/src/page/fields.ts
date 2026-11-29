@@ -145,15 +145,23 @@ export type FieldKind = "username" | "password" | "newPassword" | "otp";
 
 const MAX_CLASSIFIED = 20;
 
+/** `current…` or `old…` at the start of a word of name/id/placeholder: the password in use. */
+const CURRENT_HINT = /(?:^|[^a-z])(?:current|old)/;
+const NEW_HINTS = ["new", "confirm", "register", "signup"];
+
 export function isNewPassword(el: HTMLInputElement): boolean {
   if (el.type !== "password") return false;
   const t = tokens(el);
   if (t.includes("new-password")) return true;
+  if (t.includes("current-password")) return false;
   const h = hints(el);
-  if (["new", "confirm", "register", "signup"].some((word) => h.includes(word))) return true;
-  if (!el.form || t.includes("current-password")) return false;
-  const count = el.form.querySelectorAll("input[type=password]").length;
-  return count >= 2 && count <= 3;
+  if (CURRENT_HINT.test(h)) return false;
+  if (NEW_HINTS.some((word) => h.includes(word))) return true;
+  if (!el.form) return false;
+  const all = el.form.querySelectorAll("input[type=password]");
+  // current + new + confirm: the first one is the current password, not a new one
+  if (all.length === 3) return all[0] !== el;
+  return all.length === 2;
 }
 
 export function isOtp(el: HTMLInputElement): boolean {
@@ -186,7 +194,7 @@ export function findNewPasswordFields(doc: Document): HTMLInputElement[] {
   const all = inputs(doc, "input[type=password]").filter(isNewPassword);
   const first = all[0];
   if (!first) return [];
-  return first.form ? all.filter((el) => el.form === first.form) : all;
+  return all.filter((el) => el.form === first.form);
 }
 
 export function findOtpField(doc: Document): HTMLInputElement | null {

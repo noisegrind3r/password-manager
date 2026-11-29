@@ -15,6 +15,7 @@ const PAGES = new Set([
   "step2.html",
   "register.html",
   "change.html",
+  "change-plain.html",
   "otp.html",
   "header-search.html",
   "clickjack.html",
