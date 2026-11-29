@@ -51,6 +51,24 @@ test("icon -> list -> fill; the frame closes", async ({ context, extensionId }) 
   await inlineFrameGone(page);
 });
 
+test("an overlay removed by the page is put back for the next list", async ({
+  context,
+  extensionId,
+}) => {
+  const user = await createUserWithLogin({ logins: [SITE_A] });
+  await signInViaPopup(context, extensionId, user);
+  const page = await context.newPage();
+  await page.goto(INLINE_LOGIN);
+  await page.locator("pm-overlay").waitFor({ state: "attached" });
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll("pm-overlay")) el.remove();
+  });
+  await page.click("input[type=email]");
+  const frame = await inlineFrame(page);
+  await expect(frame.getByRole("button", { name: /Сайт A/ })).toBeVisible();
+  expect(await page.locator("pm-overlay").count()).toBe(1);
+});
+
 test("programmatic focus does not open the list; a real click does", async ({
   context,
   extensionId,

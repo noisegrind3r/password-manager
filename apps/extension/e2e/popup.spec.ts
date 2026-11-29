@@ -1,5 +1,11 @@
 import { expect, test } from "./fixtures";
-import { configureServer, createUserWithLogin, openPopup, tabIdOf } from "./helpers";
+import {
+  configureServer,
+  createUserWithLogin,
+  openPopup,
+  signInViaPopup,
+  tabIdOf,
+} from "./helpers";
 
 const LOGIN = "http://login.a.localhost:18790/login.html";
 
@@ -39,6 +45,16 @@ test("first run: set the server, sign in, see this site's record and fill it", a
   expect(
     await site.evaluate(() => (window as unknown as { inputEvents: number }).inputEvents),
   ).toBeGreaterThan(0);
+});
+
+test("the popup generator shows a password at once", async ({ context, extensionId }) => {
+  const user = await createUserWithLogin();
+  await signInViaPopup(context, extensionId, user);
+  const popup = await openPopup(context, extensionId);
+  await popup.getByRole("button", { name: "Генератор" }).click();
+  await expect(popup.getByRole("button", { name: "Копировать" })).toBeEnabled();
+  const preview = popup.locator("p.font-mono").first();
+  await expect(preview).toHaveText(/^\S{20,}$/);
 });
 
 test("a cross-origin iframe never receives credentials", async ({

@@ -1,4 +1,5 @@
 import "./index.css";
+import { initCrypto } from "@pm/crypto";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { followSystemTheme } from "../shared/theme";
@@ -14,9 +15,12 @@ function tabFromQuery(): number | undefined {
 followSystemTheme();
 const root = document.getElementById("root");
 if (root) {
-  createRoot(root).render(
-    <StrictMode>
-      <App tabId={tabFromQuery()} />
-    </StrictMode>,
-  );
+  const render = () =>
+    createRoot(root).render(
+      <StrictMode>
+        <App tabId={tabFromQuery()} />
+      </StrictMode>,
+    );
+  // the generator draws its randomness from libsodium; the rest of the popup works without it
+  initCrypto().then(render, render);
 }

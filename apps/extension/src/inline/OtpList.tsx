@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { InlineContext } from "../background/controller";
+import { t } from "../i18n/t";
 import { errorMessage } from "../popup/errors";
 import { send } from "../shared/send";
 
@@ -39,6 +40,8 @@ export function OtpList({
     const reply = await send<{ ok: true }>({ type: "inlineOtp", nonce, id });
     if (!reply.ok) setError(errorMessage(reply.error));
   }
+
+  if (codes.length === 0) return <p className="p-3 text-muted text-sm">{t("inline.none")}</p>;
 
   return (
     <div>

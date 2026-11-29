@@ -44,13 +44,16 @@ export function App({ nonce }: { nonce: string }) {
     return () => chrome.storage.onChanged.removeListener(onChanged);
   }, [refresh]);
 
+  // Esc closes a list; the save banner has its own «Не сейчас» and 30 s
+  const isBanner = context?.kind === "save";
   useEffect(() => {
+    if (isBanner) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") void send({ type: "inlineClose", nonce });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [nonce]);
+  }, [nonce, isBanner]);
 
   useEffect(() => {
     const root = rootRef.current;

@@ -30,11 +30,12 @@ export function SaveBanner({
     if (save === null) void send({ type: "inlineClose", nonce });
   }, [save, nonce]);
 
+  // every banner, the "not saved" one included, goes after 30 s; never while a save is written
   useEffect(() => {
-    if (save === null || "blocked" in save) return;
+    if (save === null || busy) return;
     const timer = setTimeout(() => void decide("dismiss"), AUTO_DISMISS_MS);
     return () => clearTimeout(timer);
-  }, [save, decide]);
+  }, [save, decide, busy]);
 
   if (save === null) return null;
 

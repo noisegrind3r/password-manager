@@ -53,8 +53,10 @@ function start(): void {
   /** Bumped by every open request and close, so a late reply cannot open a stale frame. */
   let generation = 0;
 
+  /** The page may remove the host element; a removed one is put back (with its shadow root). */
   const ensureOverlay = (): Overlay => {
     overlay ??= createOverlay(document);
+    if (!overlay.host.isConnected) document.documentElement.append(overlay.host);
     return overlay;
   };
 
