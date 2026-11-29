@@ -8,6 +8,7 @@ import {
 } from "@pm/vault";
 import { useMemo, useState } from "react";
 import { t } from "../i18n/t";
+import { clamp } from "../shared/clamp";
 import { errorMessage } from "./errors";
 import type { Notify, Rpc } from "./rpc";
 
@@ -17,10 +18,6 @@ const CLASSES = [
   { key: "digits", label: "generator.digits" },
   { key: "symbols", label: "generator.symbols" },
 ] as const;
-
-function clamp(value: number, min: number, max: number, fallback: number): number {
-  return Number.isInteger(value) ? Math.min(max, Math.max(min, value)) : fallback;
-}
 
 /** Options live only in component state; nothing here is stored. */
 export function Generator({ rpc, notify }: { rpc: Rpc; notify: Notify }) {

@@ -1,0 +1,15 @@
+@import "tailwindcss";
+@import "@pm/ui/theme.css";
+@source "../../../../packages/shared/ui/src";
+
+/* the frame is sized by the page from `inlineResize`; the page behind it shows through */
+html,
+body {
+  margin: 0;
+  background: transparent;
+}
+
+body {
+  color: var(--color-fg);
+  font-family: system-ui, sans-serif;
+}

@@ -12,6 +12,7 @@ export default defineConfig({
       input: {
         popup: "popup.html",
         options: "options.html",
+        inline: "inline.html",
         offscreen: "offscreen.html",
         background: "src/background/index.ts",
       },

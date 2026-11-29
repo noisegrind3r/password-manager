@@ -8,14 +8,18 @@ export default defineConfig({
         test: {
           name: "node",
           include: ["test/**/*.test.ts"],
-          exclude: ["test/server/**", "test/page/**", "test/content/**"],
+          exclude: ["test/server/**", "test/page/**", "test/content/**", "test/inline/**"],
           environment: "node",
         },
       },
       {
         test: {
           name: "browser",
-          include: ["test/page/**/*.test.ts", "test/content/**/*.test.ts"],
+          include: [
+            "test/page/**/*.test.ts",
+            "test/content/**/*.test.ts",
+            "test/inline/**/*.test.ts",
+          ],
           browser: {
             enabled: true,
             headless: true,
