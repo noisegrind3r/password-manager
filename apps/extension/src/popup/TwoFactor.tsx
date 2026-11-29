@@ -1,10 +1,12 @@
 import { Banner, Button, TextField } from "@pm/ui";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { t } from "../i18n/t";
 import type { ErrorCode } from "../shared/messages";
 import { send } from "../shared/send";
 import { errorMessage } from "./errors";
 import type { TwoFactorChallenge } from "./SignIn";
+
+const PING_EVERY_MS = 20_000;
 
 type Method = "totp" | "recovery";
 
@@ -24,6 +26,12 @@ export function TwoFactor({
   const [method, setMethod] = useState<Method>(available[0] ?? "recovery");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
+
+  // the pending sign-in lives in the worker's memory: a message every 20 s keeps it from suspending
+  useEffect(() => {
+    const timer = setInterval(() => void send({ type: "ping" }), PING_EVERY_MS);
+    return () => clearInterval(timer);
+  }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();

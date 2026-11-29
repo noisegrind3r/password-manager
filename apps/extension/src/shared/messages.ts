@@ -3,6 +3,7 @@ import { z } from "zod";
 const id = z.string().min(1).max(100);
 
 export const Request = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("ping") }),
   z.object({ type: z.literal("getState"), tabId: z.number().int().nonnegative().optional() }),
   z.object({
     type: z.literal("signIn"),

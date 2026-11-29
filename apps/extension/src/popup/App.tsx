@@ -1,5 +1,5 @@
 import { Banner, Spinner } from "@pm/ui";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { PopupState } from "../background/controller";
 import type { ErrorCode, Failure, Request } from "../shared/messages";
 import { send } from "../shared/send";
@@ -11,6 +11,9 @@ import { TwoFactor } from "./TwoFactor";
 import { Unlock } from "./Unlock";
 import { VaultView } from "./VaultView";
 
+const FOLLOW_UP_MS = 1500;
+const MAX_FOLLOW_UPS = 6;
+
 export function App({ tabId }: { tabId?: number }) {
   const [state, setState] = useState<PopupState | null>(null);
   const [error, setError] = useState<ErrorCode | null>(null);
@@ -19,13 +22,13 @@ export function App({ tabId }: { tabId?: number }) {
   const [notice, setNotice] = useState<ErrorCode | null>(null);
 
   const refresh = useCallback(
-    async (failed?: ErrorCode) => {
+    async (failed?: ErrorCode, quiet = false) => {
       const reply = await send<{ ok: true; state: PopupState }>({ type: "getState", tabId });
       if (reply.ok) {
         setState(reply.state);
         setError(null);
       } else setError(reply.error);
-      setNotice(failed ?? null);
+      if (!quiet) setNotice(failed ?? null);
     },
     [tabId],
   );
@@ -33,6 +36,21 @@ export function App({ tabId }: { tabId?: number }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // the worker answers from its cache while it syncs; ask again, a few times, until it is done
+  const followUps = useRef(0);
+  useEffect(() => {
+    if (!(state?.view === "unlocked" && state.syncing)) {
+      followUps.current = 0;
+      return;
+    }
+    if (followUps.current >= MAX_FOLLOW_UPS) return;
+    const timer = setTimeout(() => {
+      followUps.current += 1;
+      void refresh(undefined, true);
+    }, FOLLOW_UP_MS);
+    return () => clearTimeout(timer);
+  }, [state, refresh]);
 
   // the worker locks in the background (idle, screen lock): its session keys disappear
   useEffect(() => {

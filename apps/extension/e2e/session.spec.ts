@@ -67,6 +67,24 @@ test("signs in with a TOTP code", async ({ context, extensionId }) => {
   await expect(popup.getByText("Хранилище пусто")).toBeVisible();
 });
 
+test("a pending 2FA sign-in survives 40 s on the code form", async ({ context, extensionId }) => {
+  test.setTimeout(180_000);
+  const user = await createUserWithLogin({ logins: [], totp: true });
+  await configureServer(await context.newPage(), extensionId);
+  const popup = await openPopup(context, extensionId);
+  await signIn(popup, user.email, user.password);
+  await expect(popup.getByRole("heading", { name: "Второй фактор" })).toBeVisible();
+  // the popup pings every 20 s; an idle worker would suspend and lose the challenge
+  await popup.waitForTimeout(40_000);
+  const { code } = await totpNow(
+    parseTotpSecret(user.totpSecret ?? ""),
+    await nextTotpStepStart(user.totpConfirmedAt ?? Date.now()),
+  );
+  await popup.getByLabel("Код", { exact: true }).fill(code);
+  await popup.getByRole("button", { name: "Подтвердить" }).click();
+  await expect(popup.getByText("Хранилище пусто")).toBeVisible();
+});
+
 test("stays unlocked after the worker is stopped; lock clears session keys", async ({
   context,
   extensionId,

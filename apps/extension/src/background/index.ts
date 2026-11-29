@@ -28,9 +28,6 @@ const ports: ControllerPorts = {
   clipboardDone: (seq) => clipboard.done(seq),
   fill: async (itemId, tabId) => (await filler()).fill(itemId, tabId),
   onUnlockedChange: createSchedule(chrome),
-  openTab: async (url) => {
-    await chrome.tabs.create({ url });
-  },
 };
 
 async function boot(): Promise<ExtensionController> {

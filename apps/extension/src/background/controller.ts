@@ -38,6 +38,8 @@ export type PopupState =
       matches: { thisSite: string[]; sameDomain: string[]; domain: string | null };
       fillable: boolean;
       tabId: number | null;
+      /** A background sync is still running: the list may be about to change. */
+      syncing: boolean;
     };
 export type FillOutcome =
   | { ok: true; filled: ("username" | "password")[]; totpCopied: boolean }
@@ -53,7 +55,6 @@ export type ControllerPorts = {
   fill(itemId: string, tabId: number): Promise<FillOutcome>;
   /** schedule.ts */
   onUnlockedChange(unlocked: boolean, lockTimeoutMinutes: number | null): void;
-  openTab(url: string): Promise<void>;
 };
 export type Credentials = {
   username: string | null;
@@ -69,6 +70,9 @@ type PendingSignIn = { challengeToken: string; methods: SecondFactor[]; webauthn
 
 const DEVICE = { name: "Chrome", type: "extension" } as const;
 const HEALTH_TIMEOUT_MS = 10_000;
+const API_TIMEOUT_MS = 8000;
+/** The popup re-asks for its state while a sync runs; those asks must not start another one. */
+const SYNC_COOLDOWN_MS = 3000;
 const Health = z.object({ status: z.literal("ok") });
 const OK = { ok: true } as const;
 const failure = (error: ErrorCode): Failure => ({ ok: false, error });
@@ -86,6 +90,8 @@ export class ExtensionController {
   #lastState: VaultSnapshot["state"] | null = null;
   #lastMinutes: number | null = null;
   #pending: PendingSignIn | null = null;
+  #syncing: Promise<void> | null = null;
+  #syncedAt = Number.NEGATIVE_INFINITY;
   /** Storage and schedule side effects of store transitions, in transition order. */
   #effects: Promise<void> = Promise.resolve();
 
@@ -158,6 +164,8 @@ export class ExtensionController {
 
   async #dispatch(request: Request): Promise<unknown> {
     switch (request.type) {
+      case "ping":
+        return OK; // keeps the worker (and its pending sign-in) alive; no side effects
       case "getState":
         return { ok: true, state: await this.#state(request.tabId) };
       case "signIn":
@@ -235,8 +243,9 @@ export class ExtensionController {
       }
       this.#pending = null; // expired or abandoned inside the store
     }
-    // opening the popup is a sync point; failures only flip `online` or sign the store out
-    if (store.getSnapshot().state === "unlocked") await store.sync().catch(() => {});
+    // opening the popup is a sync point, but the popup gets the cached snapshot at once;
+    // failures only flip `online` or sign the store out, and the popup asks again while syncing
+    if (store.getSnapshot().state === "unlocked") this.#syncInBackground(store);
     const snapshot = store.getSnapshot();
     if (snapshot.state === "signed-out") return { view: "signed-out", serverUrl };
     if (snapshot.state === "locked") return { view: "locked", email: this.#account().email };
@@ -258,7 +267,20 @@ export class ExtensionController {
       },
       fillable: tab !== null && isWebUrl(tab.url),
       tabId: tab?.id ?? null,
+      syncing: this.#syncing !== null,
     };
+  }
+
+  #syncInBackground(store: VaultStore): void {
+    if (this.#syncing || this.#ports.now() - this.#syncedAt < SYNC_COOLDOWN_MS) return;
+    const run: Promise<void> = store
+      .sync()
+      .catch(() => {})
+      .finally(() => {
+        this.#syncedAt = this.#ports.now();
+        if (this.#syncing === run) this.#syncing = null;
+      });
+    this.#syncing = run;
   }
 
   async #signIn(email: string, password: string): Promise<unknown> {
@@ -335,6 +357,7 @@ export class ExtensionController {
       baseUrl: `${serverUrl}/api/v1`,
       tokenStore: tokens,
       fetch: this.#ports.fetch,
+      timeoutMs: API_TIMEOUT_MS,
     });
     const auth = new AuthService(api, tokens);
     const store = new VaultStore({

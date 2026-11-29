@@ -70,7 +70,6 @@ function stubPorts(overrides: Partial<ControllerPorts> = {}) {
     clipboardDone: vi.fn(async (_seq: number) => {}),
     fill: vi.fn(async () => ({ ok: false as const, error: "not_fillable" as const })),
     onUnlockedChange: vi.fn(),
-    openTab: vi.fn(async () => {}),
     ...overrides,
   } satisfies ControllerPorts;
 }
@@ -299,15 +298,57 @@ describe("ExtensionController", () => {
     expect(extension).toMatchObject({ deviceName: "Chrome", current: false });
     await other.api.revokeSession(extension?.id ?? "");
 
-    expect(await c.handle({ type: "getState" })).toEqual({
+    // the popup gets the cached list at once; the background sync then finds the revocation
+    expect(await c.handle({ type: "getState" })).toMatchObject({
       ok: true,
-      state: { view: "signed-out", serverUrl: env.server.url },
+      state: { view: "unlocked", syncing: true },
     });
+    await vi.waitFor(async () =>
+      expect(await c.handle({ type: "getState" })).toEqual({
+        ok: true,
+        state: { view: "signed-out", serverUrl: env.server.url },
+      }),
+    );
     await storage.flush();
     expect(local.data.cache).toBeUndefined();
     expect(local.data.token).toBeUndefined();
     expect(session.data.keys).toBeUndefined();
     expect(ports.onUnlockedChange).toHaveBeenLastCalledWith(false, null);
+  });
+
+  test("getState answers from the cache while a slow sync is still running, and ping is inert", async () => {
+    const { email, itemId } = await registerWithItem(env.server);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let slow = false;
+    const clock = { now: Date.now() };
+    const ports = stubPorts({
+      now: () => clock.now,
+      fetch: async (input, init) => {
+        if (slow && String(input).includes("/sync")) await gate;
+        return fetch(input, init);
+      },
+    });
+    const { controller: c } = await setup(env, ports);
+    await c.handle({ type: "signIn", email, password: PASSWORD });
+
+    slow = true;
+    const reply = await c.handle({ type: "getState" });
+    expect(reply).toMatchObject({
+      ok: true,
+      state: { view: "unlocked", syncing: true, items: [{ id: itemId }] },
+    });
+    expect(await c.handle({ type: "ping" })).toEqual({ ok: true });
+
+    release();
+    clock.now += 100; // the follow-up asks do not start another sync
+    await vi.waitFor(async () =>
+      expect(await c.handle({ type: "getState" })).toMatchObject({
+        state: { view: "unlocked", syncing: false },
+      }),
+    );
   });
 
   test("signs in with a TOTP second factor", async () => {
