@@ -3,10 +3,11 @@ import {
   memoryTokenStore,
   memoryVaultCache,
   NetworkError,
+  NotLockedError,
   VaultLockedError,
   WrongPasswordError,
 } from "../src/index";
-import { loginPayload, makeClient, signedInClient, useServer } from "./helpers";
+import { DEVICE, loginPayload, makeClient, signedInClient, useServer } from "./helpers";
 
 const env = useServer();
 type Store = import("../src/index").VaultStore;
@@ -140,5 +141,120 @@ describe("timers", () => {
     a.store.lock();
     await a.store.unlock(a.password);
     expect(spy).toEqual([]);
+  });
+});
+
+describe("cache edge cases", () => {
+  test("a 5xx from the server also falls back to the cache", async () => {
+    const down = { value: false };
+    const flaky: typeof fetch = async (input, init) =>
+      down.value
+        ? new Response(JSON.stringify({ status: 503, code: "internal_error", title: "down" }), {
+            status: 503,
+            headers: { "content-type": "application/json" },
+          })
+        : fetch(input, init);
+    const cache = memoryVaultCache();
+    const a = await signedInClient(env, { cache, fetch: flaky });
+    a.store.lock();
+    down.value = true;
+    await a.store.unlock(a.password);
+    expect(unlocked(a.store).online).toBe(false);
+  });
+
+  test("a sign-in with the server down never goes offline", async () => {
+    const down = { value: false };
+    const cache = memoryVaultCache();
+    const a = await signedInClient(env, { cache, fetch: switchableFetch(down) });
+    a.store.lock();
+    down.value = true;
+    await expect(a.store.signIn(a.email, a.password, DEVICE)).rejects.toBeInstanceOf(NetworkError);
+    expect(a.store.getSnapshot().state).not.toBe("unlocked");
+  });
+
+  test("a new sign-in clears the previous account's cache before opening", async () => {
+    const cache = memoryVaultCache();
+    const a = await signedInClient(env, { cache });
+    await a.store.createItem(loginPayload("Old account"));
+    const b = await signedInClient(env);
+    await a.store.signIn(b.email, b.password, DEVICE);
+    expect(cache.load()?.email).toBe(b.email);
+    expect(cache.load()?.items).toHaveLength(0);
+  });
+
+  test("resume: unlocked store, no cache and no token are refused", async () => {
+    const cache = memoryVaultCache();
+    const a = await signedInClient(env, { cache });
+    const keys = a.store.resumable();
+    if (!keys) throw new Error("no keys");
+    await expect(a.store.resume(keys)).rejects.toBeInstanceOf(NotLockedError);
+
+    const noCache = makeClient(env, { tokens: a.tokens });
+    await expect(noCache.store.resume(keys)).rejects.toBeInstanceOf(VaultLockedError);
+
+    const tokens = memoryTokenStore();
+    const b = await signedInClient(env, { cache, tokens });
+    const bKeys = b.store.resumable();
+    if (!bKeys) throw new Error("no keys");
+    b.store.lock();
+    tokens.set(null); // the token vanished while locked
+    await expect(b.store.resume(bKeys)).rejects.toBeInstanceOf(VaultLockedError);
+  });
+
+  test("the caller wiping its own key arrays after resume leaves the store working", async () => {
+    const cache = memoryVaultCache();
+    const tokens = memoryTokenStore();
+    const a = await signedInClient(env, { cache, tokens });
+    const keys = a.store.resumable();
+    if (!keys) throw new Error("no keys");
+    const restarted = makeClient(env, { cache, tokens });
+    await restarted.store.resume(keys);
+    keys.userKey.fill(0);
+    keys.privateKey.fill(0);
+    await restarted.store.createItem(loginPayload("After wipe"));
+    expect(unlocked(restarted.store).items).toHaveLength(1);
+  });
+
+  test("a throwing subscriber does not leave the unlocked session with wiped keys", async () => {
+    const cache = memoryVaultCache();
+    const tokens = memoryTokenStore();
+    const a = await signedInClient(env, { cache, tokens });
+    const keys = a.store.resumable();
+    if (!keys) throw new Error("no keys");
+    for (const open of ["unlock", "resume"] as const) {
+      const c = makeClient(env, { cache, tokens });
+      c.store.subscribe(() => {
+        if (c.store.getSnapshot().state === "unlocked") throw new Error("subscriber failed");
+      });
+      if (open === "unlock") await expect(c.store.unlock(a.password)).rejects.toThrow("subscriber");
+      else await expect(c.store.resume(keys)).rejects.toThrow("subscriber");
+      expect(c.store.resumable()?.userKey.some((b) => b !== 0)).toBe(true);
+    }
+  });
+});
+
+describe("password change and the cache", () => {
+  test("after changePassword the cache unlocks with the new password only", async () => {
+    const down = { value: false };
+    const cache = memoryVaultCache();
+    const a = await signedInClient(env, { cache, fetch: switchableFetch(down) });
+    await a.store.changePassword("a brand new password 2");
+    await a.store.sync();
+    a.store.lock();
+    down.value = true;
+    await expect(a.store.unlock(a.password)).rejects.toBeInstanceOf(WrongPasswordError);
+    await a.store.unlock("a brand new password 2");
+    expect(unlocked(a.store).online).toBe(false);
+  });
+
+  test("a password change from another client leaves no cache after the sync", async () => {
+    const cache = memoryVaultCache();
+    const a = await signedInClient(env, { cache });
+    const b = makeClient(env, { tokens: a.tokens });
+    await b.store.unlock(a.password);
+    await b.store.changePassword("another new password 3");
+    await a.store.sync();
+    expect(a.store.getSnapshot()).toEqual({ state: "locked", reason: "password-changed" });
+    expect(cache.load()).toBeNull();
   });
 });

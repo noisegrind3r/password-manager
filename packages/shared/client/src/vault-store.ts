@@ -178,6 +178,7 @@ export class VaultStore {
     }
     if (result.status === "ok") {
       this.#replaceOpenSession();
+      this.#cache?.clear(); // a new token: the cache must never outlive its account
       this.#tokens.set(result.sessionToken);
       await this.#open(result.encKey, result.sessionToken);
       return { status: "ok" };
@@ -222,6 +223,7 @@ export class VaultStore {
       if (this.#completingGeneration === generation) this.#completingGeneration = null;
     }
     this.#replaceOpenSession();
+    this.#cache?.clear();
     this.#tokens.set(token);
     await this.#open(encKey, token);
   }
@@ -285,6 +287,7 @@ export class VaultStore {
       privateKey: new Uint8Array(keys.privateKey),
     };
     this.#generation += 1; // an unlock still in flight must not replace this session
+    this.#discardPending();
     try {
       this.#adopt(
         cached,
@@ -297,8 +300,10 @@ export class VaultStore {
         false,
       );
     } catch (error) {
-      wipe(own.userKey);
-      wipe(own.privateKey);
+      if (this.#session?.keys !== own) {
+        wipe(own.userKey);
+        wipe(own.privateKey);
+      }
       throw error;
     }
     void this.#sync().catch(() => {});
@@ -520,6 +525,7 @@ export class VaultStore {
     if (this.#session === session) {
       this.#settingsWrites += 1;
       session.settings = settings;
+      this.#saveCache(session);
       this.#armLockTimer(); // from the last activity: may lock at once if the deadline passed
       this.#publish();
     }
@@ -547,6 +553,8 @@ export class VaultStore {
     } finally {
       this.#changingPassword -= 1;
     }
+    // refresh the cached account block (new wrapped key and salt)
+    if (this.#session === session) void this.#sync().catch(() => {});
   }
 
   async deleteAccount(): Promise<void> {
@@ -766,7 +774,6 @@ export class VaultStore {
     this.#openingGeneration = generation;
     let encKey: Uint8Array | null = typeof source === "function" ? null : source;
     let keys: AccountKeys | null = null;
-    let adopted = false;
     const restoreLocked = () => {
       if (this.#snapshot.state === "signed-out" && this.#tokens.get()) {
         this.#setSnapshot({ state: "locked" });
@@ -827,10 +834,9 @@ export class VaultStore {
         token,
         loaded.online,
       );
-      adopted = true;
     } finally {
       if (encKey) wipe(encKey);
-      if (keys && !adopted) {
+      if (keys && this.#session?.keys !== keys) {
         wipe(keys.userKey);
         wipe(keys.privateKey);
       }
@@ -946,6 +952,7 @@ export class VaultStore {
     // A response that overlapped our own password change may carry the old key; do not lock on it.
     const ownChange = this.#changingPassword > 0 || keyAtStart !== session.protectedUserKey;
     if (response.account.protectedUserKey !== session.protectedUserKey && !ownChange) {
+      this.#cache?.clear(); // its wrapped key is no longer the account's
       this.lock("password-changed");
       return false;
     }
