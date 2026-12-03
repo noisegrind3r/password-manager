@@ -31,6 +31,8 @@ wait_ca() {
   done
   fail "Caddy issued no local CA certificate"
 }
+# pnpm's shim breaks under MSYS_NO_PATHCONV, so run it with path conversion on
+smoke() { (cd "$root/apps/web" && env -u MSYS_NO_PATHCONV pnpm exec tsx e2e/deploy-smoke.ts "$@"); }
 cleanup() {
   local status=$?
   if [ "$status" -ne 0 ]; then c logs --no-color >"$root/deploy-roundtrip.log" 2>&1 || true; fi
@@ -74,6 +76,11 @@ curl_ "$url/vault/anything" | cmp -s - "$tmp/index.html" || fail "SPA fallback"
 pg_port=$(c port postgres 5432 2>/dev/null || true)
 [[ ! "$pg_port" =~ :[1-9][0-9]*$ ]] || fail "postgres publishes a port ($pg_port)"
 
+step "seed"
+invite=$(c run --rm -T server node dist/cli.js create-admin | tail -n 1)
+export NODE_EXTRA_CA_CERTS="$tmp/root.crt"
+smoke seed "$url" "$invite" "$tmp/smoke.json"
+
 step "backup"
 requests() { c exec -T ping cat /tmp/requests 2>/dev/null || true; }
 archives() { c exec -T backup sh -c "ls /backups/$1 2>/dev/null | grep -c '^pm-.*\.tar\.age$' || true"; }
@@ -98,5 +105,40 @@ fi
 reqs=$(requests)
 grep -qx 'POST /hc/fail' <<<"$reqs" || fail "no failure ping"
 [ "$(archives daily)" = 2 ] || fail "a failed backup changed the daily tier"
+
+step "update refuses to migrate after a failed backup"
+if out=$(BACKUP_REMOTE=missing-remote:x "$deploy/update.sh" --no-pull 2>&1); then
+  fail "update.sh succeeded although its backup failed"
+fi
+if grep -q "Migrations applied" <<<"$out"; then fail "update.sh migrated after a failed backup"; fi
+
+step "fetch the newest archive"
+archive=$(c exec -T backup sh -c "ls /backups/daily | grep '^pm-.*\.tar\.age$' | sort | tail -n 1")
+c cp "backup:/backups/daily/$archive" "$tmp/$archive"
+
+step "wrong identity"
+c run --rm --no-deps -T backup keygen >"$tmp/other.key" 2>/dev/null
+if "$deploy/restore.sh" --env-only "$tmp/$archive" "$tmp/other.key" 2>/dev/null; then
+  fail "restore accepted the wrong identity"
+fi
+[ ! -e "$tmp/.env.restored" ] || fail "a failed restore left .env.restored"
+
+step "declined restore"
+if echo nope | "$deploy/restore.sh" "$tmp/$archive" "$tmp/age.key" 2>/dev/null; then
+  fail "restore went ahead without RESTORE"
+fi
+health=$(curl_ "$url/api/v1/health")
+grep -q '"ok"' <<<"$health" || fail "a declined restore stopped the server"
+
+step "destroy and restore"
+c down -v
+"$deploy/restore.sh" --env-only "$tmp/$archive" "$tmp/age.key"
+cmp -s "$tmp/.env.restored" "$env_file" || fail ".env.restored differs from the original .env"
+"$deploy/restore.sh" --yes "$tmp/$archive" "$tmp/age.key"
+c up -d --wait
+wait_ca
+
+step "decrypt after restore"
+smoke verify "$url" "$tmp/smoke.json"
 
 echo "roundtrip: ok"
