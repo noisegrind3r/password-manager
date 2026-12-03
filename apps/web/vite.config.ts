@@ -5,6 +5,7 @@ import { defineConfig } from "vite";
 const API = process.env.PM_API_URL ?? "http://127.0.0.1:8080";
 
 /** Enforced on the built app (vite preview, then Caddy in stage 5). Dev injects <style>, so no CSP there. */
+/** Also in deploy/caddy/Caddyfile; deploy/test/roundtrip.sh checks Caddy sends exactly this. */
 const CSP = [
   "default-src 'self'",
   "script-src 'self' 'wasm-unsafe-eval'",

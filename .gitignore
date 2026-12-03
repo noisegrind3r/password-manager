@@ -6,3 +6,5 @@ coverage/
 .vitest/
 test-results/
 playwright-report/
+deploy/.env.restored*
+deploy/rclone.env

@@ -1,0 +1,4 @@
+# Overlay for deploy/test/roundtrip.sh: HTTPS on 127.0.0.1:18443 only.
+services:
+  caddy:
+    ports: !override ["127.0.0.1:18443:443"]

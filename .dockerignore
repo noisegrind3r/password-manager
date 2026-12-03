@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+**/coverage
+**/test-results
+**/playwright-report
+**/.env
+deploy/.env*
+deploy/rclone.env
+.git
+.superpowers
+*.log
