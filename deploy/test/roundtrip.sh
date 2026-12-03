@@ -63,6 +63,7 @@ set_env AGE_RECIPIENT "$recipient"
 if [ "$(uname -s)" = Linux ]; then
   chgrp 10001 "$env_file" 2>/dev/null || sudo -n chgrp 10001 "$env_file" ||
     fail "cannot give $env_file to group 10001"
+  chmod 640 "$env_file"
 fi
 if c run --rm --no-deps -T -e AGE_RECIPIENT=age1notakey backup cron 2>/dev/null; then
   fail "the backup container started with an invalid age recipient"

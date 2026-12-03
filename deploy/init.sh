@@ -18,10 +18,13 @@ sed -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$pg|" \
     "$here/.env.example" > "$target"
 # 640 with group 10001: the backup container runs as uid/gid 10001 and reads the bind-mounted
 # .env through its group (Linux applies the host file mode to the mount)
-chmod 640 "$target"
-if ! chgrp 10001 "$target" 2>/dev/null; then
+# .env.example is copied under umask 077, so the file stays 600 until the group is right: a
+# failed chgrp must not open the secrets to the operator's own primary group
+if chgrp 10001 "$target" 2>/dev/null; then
+  chmod 640 "$target"
+else
   abs="$(cd "$(dirname "$target")" && pwd)/$(basename "$target")"
-  echo "init: could not give $abs to group 10001; run: sudo chgrp 10001 $abs" >&2
+  echo "init: could not give $abs to group 10001; run: sudo chgrp 10001 $abs && sudo chmod 640 $abs" >&2
 fi
 cat >&2 <<EOT
 init: created $target with fresh secrets.

@@ -59,9 +59,13 @@ save_env() {
   fi
   mv "$partial" "$restored"
   # the backup container (uid 10001) reads .env through group 10001 once this file becomes .env
-  chmod 640 "$restored"
-  chgrp 10001 "$restored" 2>/dev/null ||
-    echo "restore: run 'sudo chgrp 10001 $(cd "$(dirname "$restored")" && pwd)/$(basename "$restored")' so the backup container can read it as .env" >&2
+  # stays 600 (umask 077) unless the group change works: never readable by the operator's group
+  if chgrp 10001 "$restored" 2>/dev/null; then
+    chmod 640 "$restored"
+  else
+    abs="$(cd "$(dirname "$restored")" && pwd)/$(basename "$restored")"
+    echo "restore: run 'sudo chgrp 10001 $abs && sudo chmod 640 $abs' so the backup container can read it as .env" >&2
+  fi
 }
 
 if [ "$env_only" = 1 ]; then
