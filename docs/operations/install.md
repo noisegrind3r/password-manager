@@ -1,0 +1,102 @@
+# Установка на VPS
+
+Инструкция для первого развёртывания. Стек: Caddy (TLS и веб), сервер, PostgreSQL и контейнер бэкапов. Всё запускается из каталога `deploy/`.
+
+## 1. Требования
+
+- VPS с Docker Engine и плагином Compose v2.24+;
+- домен с A/AAAA-записью на VPS;
+- открытые порты 80 и 443 (TCP и UDP);
+- `git`, `openssl`.
+
+## 2. Ключ бэкапов (на своей машине, не на VPS)
+
+```bash
+age-keygen -o pm-backup.key
+```
+
+Строка `# public key: age1…` в выводе — это `AGE_RECIPIENT`. Файл `pm-backup.key` храните офлайн: без него бэкапы не расшифровать. На VPS попадает только публичная часть.
+
+## 3. Установка
+
+```bash
+git clone <адрес репозитория> password-manager && cd password-manager/deploy
+./init.sh
+```
+
+`init.sh` создаёт `.env` с новыми секретами (`POSTGRES_PASSWORD`, `SERVER_SECRET`, `TOTP_ENCRYPTION_KEY`) и отказывается перезаписывать существующий файл. Откройте `.env` и задайте:
+
+- `PM_DOMAIN` — домен инстанса;
+- `ACME_EMAIL` — email для Let's Encrypt (обязателен);
+- `AGE_RECIPIENT` — публичный ключ из шага 2;
+- `BACKUP_REMOTE` — цель rclone: `remote:путь` или каталог внутри контейнера, например `/backups`.
+
+Остальные переменные (`BACKUP_SCHEDULE`, `BACKUP_KEEP_*`, `BACKUP_PING_URL`, `BACKUP_TMPFS_SIZE`) имеют значения по умолчанию, см. комментарии в `.env`.
+
+**Удалённое хранилище rclone.** Настройки remote передаются переменными окружения в `rclone.env`:
+
+```bash
+cp rclone.env.example rclone.env
+```
+
+Отредактируйте `rclone.env` по образцу в файле и укажите `BACKUP_REMOTE=<remote>:<путь>` в `.env`. Файл читает только контейнер `backup`.
+
+**Локальный каталог.** Если `BACKUP_REMOTE` — путь вроде `/backups`, добавьте том в `docker-compose.override.yml` (рядом с `docker-compose.yml`):
+
+```yaml
+services:
+  backup:
+    volumes: ["/srv/pm-backups:/backups"]
+```
+
+Владелец каталога на хосте — UID 10001 (пользователь контейнера):
+
+```bash
+sudo mkdir -p /srv/pm-backups && sudo chown 10001:10001 /srv/pm-backups
+```
+
+Локальный каталог на том же VPS не защищает от потери самого VPS; для настоящей защиты используйте удалённое хранилище.
+
+## 4. Запуск
+
+```bash
+docker compose up -d
+docker compose run --rm server node dist/cli.js migrate
+docker compose run --rm server node dist/cli.js create-admin
+```
+
+Первая сборка образов занимает несколько минут. `create-admin` печатает строку «Administrator invite, valid until …», а последней строкой — токен инвайта. Откройте в браузере:
+
+```
+https://<PM_DOMAIN>/register?invite=<токен>
+```
+
+и зарегистрируйте администратора. Сертификат Let's Encrypt Caddy получает при первом обращении к домену; если страница не открывается, проверьте DNS и порты 80/443 и прочитайте `docker compose logs caddy`.
+
+## 5. Проверка бэкапа
+
+Не ждите ночи: после настройки запустите бэкап вручную.
+
+```bash
+docker compose run --rm backup backup
+docker compose logs backup
+```
+
+В выводе должна быть строка `upload: daily/pm-….tar.age`. Затем убедитесь, что архив лежит в хранилище: `daily/` внутри `BACKUP_REMOTE` содержит файл `pm-<время>.tar.age` (для remote — `rclone ls <remote>:<путь>/daily`, для каталога — `ls /srv/pm-backups/daily`). Если задан `BACKUP_PING_URL`, в сервисе мониторинга должен появиться ping.
+
+Это обязательный шаг: тесты проверяют запись только в локальный каталог, поэтому настоящий remote нужно проверить один раз самому. Сообщение rclone «Config file not found» (NOTICE) безвредно: конфигурация идёт через переменные окружения.
+
+## 6. Мониторинг
+
+`BACKUP_PING_URL` — адрес в стиле healthchecks.io: при успехе выполняется GET на этот URL, при ошибке — POST на `<url>/fail` с последними строками лога. Ошибка самого ping бэкап не прерывает. Настройте в сервисе мониторинга проверку «раз в сутки с запасом» (например, период 1 день и допуск несколько часов): отсутствие успешного ping тоже должно поднимать тревогу.
+
+Контейнер `backup` отказывается стартовать, если `AGE_RECIPIENT` или `BACKUP_REMOTE` пусты или ключ не является публичным ключом `age`. Если `backup` в `docker compose ps` постоянно перезапускается, в `.env` ошибка: читайте `docker compose logs backup`.
+
+Расписание задаёт `BACKUP_SCHEDULE` в UTC (по умолчанию `0 3 * * *`). Хранится 7 ежедневных, 4 еженедельных и 6 ежемесячных архивов.
+
+## 7. Чего не хранить на VPS
+
+- приватный ключ `age` (`pm-backup.key`);
+- единственную копию `.env`: в нём `TOTP_ENCRYPTION_KEY`, без которого после восстановления пользователи теряют TOTP. Копия `.env` лежит внутри каждого зашифрованного архива, но держите ещё одну вместе с офлайн-ключом.
+
+Восстановление описано в [restore.md](restore.md), обновление — в [update.md](update.md).

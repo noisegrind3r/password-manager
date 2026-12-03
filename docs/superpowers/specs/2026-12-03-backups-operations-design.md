@@ -76,7 +76,7 @@ Healthcheck: `postgres` — `pg_isready`, `server` — запрос к `/api/v1/
 | Переменная | Назначение | По умолчанию |
 |---|---|---|
 | `PM_DOMAIN` | домен инстанса | — (обязательна) |
-| `ACME_EMAIL` | email для Let's Encrypt | пусто (без email) |
+| `ACME_EMAIL` | email для Let's Encrypt | — (обязательна, см. R6) |
 | `POSTGRES_PASSWORD` | пароль роли `pm` | генерирует `init.sh` |
 | `SERVER_SECRET`, `TOTP_ENCRYPTION_KEY` | секреты сервера (32 B, base64) | генерирует `init.sh` |
 | `AGE_RECIPIENT` | публичный ключ `age` для бэкапов | — (обязательна для backup) |
@@ -171,7 +171,7 @@ Compose выводит из них остальное: `DATABASE_URL=postgres://
 `deploy/restore.sh [--env-only] <архив> <identity>` запускается на хосте из каталога `deploy/`:
 1. Проверяет, что оба файла существуют; монтирует их каталоги только для чтения в одноразовый контейнер `docker compose run --rm backup`.
 2. В контейнере: `age -d -i` → распаковка в tmpfs → проверка `manifest.format == 1`.
-3. `--env-only`: копирует `env` в `deploy/.env.restored` (через смонтированный для записи каталог `deploy/restore-out/`, затем перемещение на хосте с правами `600`) и завершается. Используется на новом VPS, где ещё нет `.env`: инструкция велит переименовать его в `.env`.
+3. `--env-only`: печатает `env` на stdout, хост-скрипт сохраняет его в `deploy/.env.restored` с правами `600` (см. R2), и завершается. Используется на новом VPS, где ещё нет `.env`: инструкция велит переименовать его в `.env`.
 4. Полное восстановление: хост-скрипт останавливает `server` (`docker compose stop server`); в контейнере — `DROP DATABASE pm WITH (FORCE)` и `CREATE DATABASE pm` через базу `postgres`, `pg_restore --no-owner --exit-on-error`, сверка с манифестом как в 4.2.
 5. `env` из архива пишется в `deploy/.env.restored`; скрипт печатает `diff` с текущим `.env` по именам переменных (без значений). `.env` не подменяется автоматически.
 6. Хост-скрипт запускает `server`. Клиенты с ревизией выше восстановленной получают полный снимок (§7.1 базовой спецификации).
@@ -240,12 +240,12 @@ deploy/
   caddy/Dockerfile  caddy/Caddyfile
   server/Dockerfile
   backup/Dockerfile  backup/pm-backup  backup/{lib,backup,verify,restore}.sh
-  test/roundtrip.sh  test/compose.test.yml  test/smoke.ts  test/ping-server.sh
+  test/roundtrip.sh  test/compose.test.yml  test/ping-server.mjs  (клиент smoke: apps/web/e2e/deploy-smoke.ts, R4)
 .dockerignore                 node_modules, dist, .env, deploy/.env*, test-results
 docs/operations/install.md  restore.md  update.md
 ```
 
-`.gitignore` дополняется `deploy/.env.restored` и `deploy/restore-out/`.
+`.gitignore` дополняется `deploy/.env.restored*` и `deploy/rclone.env`.
 
 ## 9. Тестирование
 
@@ -256,3 +256,35 @@ docs/operations/install.md  restore.md  update.md
 | `shellcheck` | все shell-скрипты |
 | `roundtrip.sh` (CI `deploy`) | сборка образов, Caddy (TLS, SPA, заголовки, прокси), закрытость postgres, бэкап, проверка восстановления, ротация, ping успеха и ошибки, `--env-only`, полное восстановление, расшифровка записи после восстановления |
 | Вручную, по `install.md` | первый запуск на настоящем домене с Let's Encrypt (в CI — внутренний CA Caddy для `localhost`) |
+
+## 10. Уточнения при планировании
+
+**R1.** Предупреждение о повреждённых записях считается в `ExportCard` по расшифрованному снимку (`snapshot.items`, он уже есть в интерфейсе); `exportSnapshot()` и `ExportSnapshot` не меняются. Поведение закреплено юнит-тестом нового помощника `unexportableCount`. Раздел 7, пункт 3, читается с этой поправкой.
+
+**R2.** `pm-backup restore-env` печатает архивный `.env` на stdout, хост-скрипт перенаправляет его в `.env.restored` (права 600). Каталога `restore-out/` для записи нет. `restore.sh --env-only` запускает образ backup обычным `docker run` (образ собирается на месте `docker build`), потому что на новом VPS без `.env` compose отказывается разбирать compose-файл.
+
+**R3.** Caddy занимает порты 80 и 443 через sysctl `net.ipv4.ip_unprivileged_port_start=0` вместо `cap_add: NET_BIND_SERVICE`: при `no-new-privileges` файловая возможность на `/usr/bin/caddy` не применяется, а sysctl не требует ни одной capability. Раздел 2.1 читается с этой поправкой.
+
+**R4.** Клиент smoke лежит в `apps/web/e2e/deploy-smoke.ts`: `@pm/web` уже зависит от `@pm/client`, `@pm/crypto`, `@pm/vault` и `tsx`, а `tsconfig.node.json` проверяет типы `e2e/`. Вместо `deploy/test/smoke.ts` из раздела 6.
+
+**R5.** Тестовый ping-сервер — `deploy/test/ping-server.mjs` на `node:24-alpine` (этот образ сборка уже скачивает). Вместо `ping-server.sh`.
+
+**R6.** `ACME_EMAIL` обязателен: директива `email` в Caddy не принимает пустое значение.
+
+**R7.** Настройки rclone (`RCLONE_CONFIG_*`) лежат в необязательном `deploy/rclone.env`, который подключается через `env_file` только к `backup`. Compose не умеет пробрасывать переменные по префиксу, а подключение всего `.env` отдало бы backup секреты сервера.
+
+**R8.** Еженедельные и ежемесячные копии загружаются из того же локального зашифрованного файла, что и ежедневная (тот же `.partial` и проверка размера), а не копируются с remote на remote: один путь кода и пренебрежимо малый дополнительный трафик. Шаги 10 раздела 4.1 читаются с этой поправкой.
+
+**R9.** Тестовые и эксплуатационные переключатели: `PM_BACKUP_DOW` и `PM_BACKUP_DOM` подменяют день недели и число месяца по UTC (`7` и `01` включают weekly с проверкой и monthly); `PM_ENV_FILE` указывает монтируемый в backup и используемый скриптами хоста файл окружения; `PM_COMPOSE` заменяет команду `docker compose …` в скриптах хоста; `update.sh --no-pull` пропускает `git pull`. `pm-backup cron` не стартует (код 1), если не заданы `AGE_RECIPIENT` или `BACKUP_REMOTE` либо получатель не является ключом `age`.
+
+## 11. Отклонения при реализации
+
+1. **Восстановление через побочную базу.** `pm-backup restore` разворачивает дамп в побочную базу `pm_restore`, сверяет её с манифестом и только потом удаляет `pm` (`WITH FORCE`) и переименовывает `pm_restore`. Неудачное восстановление или сверка оставляют рабочую базу нетронутой. Раздел 4.3, шаг 4, читается так, а не как «`DROP` и `CREATE` перед `pg_restore`».
+2. **`pm-backup cron`** запускает `exec /usr/bin/supercronic` с абсолютным путём: supercronic как PID 1 перезапускает себя через `argv[0]`, и короткое имя вызывало бесконечные перезапуски.
+3. **Сигналы и ошибки чтения состояния.** Скрипты backup перехватывают INT, TERM и HUP, чтобы временная база `pm_verify_*` и каталог `/work` всегда удалялись. Любая ошибка запроса `db_state` фатальна: «cannot read the database state».
+4. **Caddy** работает от uid 10002 и занимает 80/443 через sysctl (R3). В лог попадает безвредное предупреждение «failed to install root certificate».
+5. **Изменения только для тестов в `roundtrip.sh`:** `curl --ssl-no-revoke` (нужен для Schannel в Windows, OpenSSL его игнорирует); каждый конвейер в `grep -q` заменён на «сохранить вывод, затем grep» (pipefail и SIGPIPE); проверка порта postgres принимает `:<ненулевой порт>`, потому что Compose v5 печатает `:0`; клиент smoke запускается под `env -u MSYS_NO_PATHCONV`, иначе shim pnpm ломается в Git Bash.
+6. **`restore.sh`** вычисляет свой каталог через `pwd -W` с запасным `pwd`, чтобы в Git Bash под Windows `docker build` получал приемлемый путь.
+7. **Ping-сервер в `compose.test.yml`** монтируется как `./test/ping-server.mjs`, потому что относительные пути разрешаются от `deploy/`.
+
+**Известные ограничения.** Неудачный `pm-backup restore` оставляет `server` остановленным: оператор выполняет `docker compose up -d server`. rclone печатает безвредное NOTICE «Config file not found». Тестами проверен только remote в виде локального каталога, поэтому после настройки настоящего remote оператор один раз запускает `docker compose run --rm backup backup` и проверяет появление архива. `update.sh` игнорирует неизвестные аргументы. CI на этой ветке ещё не запускался.

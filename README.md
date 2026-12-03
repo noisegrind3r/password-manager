@@ -19,7 +19,15 @@ Self-hosted zero-knowledge менеджер паролей. Архитектур
 | `apps/web` | Веб-хранилище (React + Vite) |
 | `apps/extension` | Расширение Chrome (Manifest V3): заполнение форм, список и генератор в полях страницы, сохранение паролей, копирование |
 | `apps/server` | REST API (Fastify + PostgreSQL) |
-| `deploy/` | Docker Compose для разработки |
+| `deploy/` | Боевой Docker Compose (Caddy, сервер, PostgreSQL, бэкапы), скрипты init/update/restore; compose для разработки |
+
+## Деплой
+
+- [Установка на VPS](docs/operations/install.md)
+- [Восстановление из бэкапа](docs/operations/restore.md)
+- [Обновление](docs/operations/update.md)
+
+`pnpm test:deploy` прогоняет полный цикл развёртывания, бэкапа и восстановления; нужен Docker, порт 18443.
 
 ## Разработка
 
@@ -81,5 +89,4 @@ pnpm lint
 pnpm format      # автоисправление форматирования и импортов
 ```
 
-`.env` содержит `SERVER_SECRET` и `TOTP_ENCRYPTION_KEY`. Без второго после восстановления
-из бэкапа пользователи потеряют TOTP, поэтому храните `.env` вместе с бэкапами.
+Про `.env`, `TOTP_ENCRYPTION_KEY` и восстановление из бэкапа см. [docs/operations/restore.md](docs/operations/restore.md).
