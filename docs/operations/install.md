@@ -15,7 +15,7 @@
 age-keygen -o pm-backup.key
 ```
 
-Строка `# public key: age1…` в выводе — это `AGE_RECIPIENT`. Файл `pm-backup.key` храните офлайн: без него бэкапы не расшифровать. На VPS попадает только публичная часть.
+Нужен установленный `age` на вашей машине. Запасной вариант: `docker compose run --rm backup keygen` на сервере печатает ключ в stdout, но тогда приватную часть нужно сразу скопировать с сервера и стереть там (в истории терминала и логах). Строка `# public key: age1…` в выводе — это `AGE_RECIPIENT`. Файл `pm-backup.key` храните офлайн: без него бэкапы не расшифровать. На VPS попадает только публичная часть.
 
 ## 3. Установка
 
@@ -41,7 +41,7 @@ cp rclone.env.example rclone.env
 
 Отредактируйте `rclone.env` по образцу в файле и укажите `BACKUP_REMOTE=<remote>:<путь>` в `.env`. Файл читает только контейнер `backup`.
 
-**Локальный каталог.** Если `BACKUP_REMOTE` — путь вроде `/backups`, добавьте том в `docker-compose.override.yml` (рядом с `docker-compose.yml`):
+**Локальный каталог.** Если `BACKUP_REMOTE` — путь вроде `/backups`, добавьте том в файл `deploy/docker-compose.override.yml`:
 
 ```yaml
 services:
@@ -54,6 +54,16 @@ services:
 ```bash
 sudo mkdir -p /srv/pm-backups && sudo chown 10001:10001 /srv/pm-backups
 ```
+
+Ручные команды `docker compose …`, запущенные из `deploy/`, подхватывают этот файл сами. Но `update.sh` и `restore.sh` вызывают `docker compose -f docker-compose.yml`, а явный `-f` отключает автозагрузку override-файла: без него бэкап внутри этих скриптов не увидит том. Поэтому запускайте их из `deploy/` так:
+
+```bash
+export PM_COMPOSE="docker compose -f docker-compose.yml -f docker-compose.override.yml"
+./update.sh
+./restore.sh <архив> <ключ>
+```
+
+(можно подставить абсолютные пути к обоим файлам и запускать из любого каталога).
 
 Локальный каталог на том же VPS не защищает от потери самого VPS; для настоящей защиты используйте удалённое хранилище.
 
@@ -92,7 +102,7 @@ docker compose logs backup
 
 Контейнер `backup` отказывается стартовать, если `AGE_RECIPIENT` или `BACKUP_REMOTE` пусты или ключ не является публичным ключом `age`. Если `backup` в `docker compose ps` постоянно перезапускается, в `.env` ошибка: читайте `docker compose logs backup`.
 
-Расписание задаёт `BACKUP_SCHEDULE` в UTC (по умолчанию `0 3 * * *`). Хранится 7 ежедневных, 4 еженедельных и 6 ежемесячных архивов.
+Расписание задаёт `BACKUP_SCHEDULE` в UTC (по умолчанию `0 3 * * *`). По умолчанию хранится 7 ежедневных, 4 еженедельных и 6 ежемесячных архивов (`BACKUP_KEEP_DAILY`, `BACKUP_KEEP_WEEKLY`, `BACKUP_KEEP_MONTHLY`).
 
 ## 7. Чего не хранить на VPS
 

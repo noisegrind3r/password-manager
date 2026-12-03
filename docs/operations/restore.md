@@ -5,10 +5,12 @@
 - архив `pm-<время>.tar.age` из хранилища:
 
   ```bash
-  rclone copy <remote>/daily/<имя> .
+  rclone copy <remote>:<путь>/daily/<имя> .
   ```
 
-  (для локального каталога просто скопируйте файл);
+  (для локального каталога просто скопируйте файл).
+
+  Если у вас есть `docker-compose.override.yml` с томом для бэкапов, перед `./restore.sh` выполните `export PM_COMPOSE="docker compose -f docker-compose.yml -f docker-compose.override.yml"` (см. install.md, шаг 3);
 - файл `pm-backup.key` (приватный ключ `age`, хранится офлайн).
 
 Все команды выполняются из каталога `deploy/` репозитория.
@@ -66,7 +68,7 @@ mv .env.restored .env && docker compose up -d
 ## 5. Учебная тревога (раз в квартал)
 
 1. Скачайте вчерашний архив.
-2. На своей машине с Docker в чистой копии репозитория создайте `.env` через `./init.sh`, задайте `PM_DOMAIN=localhost` и `ACME_EMAIL`.
+2. На своей машине с Docker в чистой копии репозитория создайте `.env` через `./init.sh`, задайте `PM_DOMAIN=localhost` и `ACME_EMAIL`. Шаг 2 раздела «На новом VPS» заменит `.env` архивным, поэтому после него снова задайте `PM_DOMAIN=localhost`.
 3. Выполните шаги из раздела «На новом VPS».
 4. Войдите в веб на `https://localhost` (браузер предупредит о внутреннем сертификате Caddy) и проверьте, что записи читаются.
 
@@ -83,5 +85,13 @@ mv .env.restored .env && docker compose up -d
   docker compose up -d server
   ```
 
-  Если сообщение гласит «the swap failed after the live database was dropped; the restored copy is in pm_restore», восстановленная копия лежит в базе `pm_restore`; не повторяйте восстановление вслепую, сначала переименуйте её в `pm` в `psql`.
+- **«the swap failed after the live database was dropped; the restored copy is in pm_restore».** Рабочая база уже удалена, восстановленная копия лежит в `pm_restore`. Не повторяйте восстановление: переименуйте копию. Подключаться нужно к базе `postgres`, потому что PostgreSQL не переименует базу, к которой есть соединения:
+
+  ```bash
+  docker compose up -d postgres
+  docker compose exec postgres psql -U pm -d postgres -c 'ALTER DATABASE pm_restore RENAME TO pm;'
+  docker compose up -d server
+  ```
+
+- **«cannot drop the live database; it may be unchanged, check before retrying».** Рабочую базу удалить не удалось, и она может быть цела. Проверьте: `docker compose exec postgres psql -U pm -d postgres -c '\l'` (должна быть база `pm`) или число строк в её таблицах. Обычно её держат соединения: остановите всё, что подключено, и повторите `./restore.sh`.
 - **Сообщение rclone «Config file not found»** безвредно.
