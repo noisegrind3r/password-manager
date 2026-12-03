@@ -123,7 +123,11 @@ describe("classify and new page functions", () => {
     document.body.innerHTML = `<form><input type="email" name="email">
       <input type="password" name="password" placeholder="Must differ from your old password">
       <input type="password" name="confirm"></form>`;
-    expect(classify(document).map((f) => f.kind)).toEqual(["username", "newPassword", "newPassword"]);
+    expect(classify(document).map((f) => f.kind)).toEqual([
+      "username",
+      "newPassword",
+      "newPassword",
+    ]);
   });
   test("registration form: two new-password inputs, no current password", () => {
     document.body.innerHTML = `<form><input type="email" name="email">

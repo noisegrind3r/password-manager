@@ -450,12 +450,21 @@ describe("inline sessions and saving", () => {
     net.hold = new Promise<void>((resolve) => {
       release = resolve;
     });
-    await c.handleContent({ type: "submitted", username: "first", password: "first-pw-1" }, frame());
+    await c.handleContent(
+      { type: "submitted", username: "first", password: "first-pw-1" },
+      frame(),
+    );
     const first = await open(c, "save");
     if (!first) throw new Error("expected a save session");
-    const firstConfirm = c.handle({ type: "inlineSave", nonce: first, decision: "confirm" }, fromTab());
+    const firstConfirm = c.handle(
+      { type: "inlineSave", nonce: first, decision: "confirm" },
+      fromTab(),
+    );
     await vi.waitFor(() => expect(net.held).toBe(1));
-    await c.handleContent({ type: "submitted", username: "second", password: "second-pw-1" }, frame());
+    await c.handleContent(
+      { type: "submitted", username: "second", password: "second-pw-1" },
+      frame(),
+    );
     const second = await open(c, "save");
     if (!second) throw new Error("expected a second save session");
     const secondConfirm = c.handle(
