@@ -1,9 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config";
 import { createDb, type Db } from "./db/client";
 import { runMigrations } from "./db/migrate";
 import { createInvite } from "./invites";
+
+const MIGRATIONS = fileURLToPath(new URL("../drizzle", import.meta.url));
 
 async function withDb(fn: (db: Db) => Promise<void>): Promise<void> {
   const { db, close } = createDb(loadConfig().databaseUrl);
@@ -35,7 +38,7 @@ switch (command) {
     break;
   case "migrate":
     await withDb(async (db) => {
-      await runMigrations(db);
+      await runMigrations(db, MIGRATIONS);
       console.log("Migrations applied");
     });
     break;
@@ -51,6 +54,6 @@ switch (command) {
     });
     break;
   default:
-    console.error("Usage: pnpm cli <init|migrate|create-admin>");
+    console.error("Usage: cli <init|migrate|create-admin>");
     process.exitCode = 1;
 }

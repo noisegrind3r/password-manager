@@ -1,4 +1,5 @@
 import type { AddressInfo } from "node:net";
+import { fileURLToPath } from "node:url";
 import type { Role } from "@pm/api";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { eq, sql } from "drizzle-orm";
@@ -8,13 +9,15 @@ import { runMigrations } from "./db/migrate";
 import { instanceSettings } from "./db/schema";
 import { createInvite } from "./invites";
 
+const MIGRATIONS = fileURLToPath(new URL("../drizzle", import.meta.url));
+
 /** Test-only helpers for other packages (client tests, Playwright). Never imported by main.ts. */
 
 export async function startTestDatabase(): Promise<{ url: string; stop: () => Promise<void> }> {
   const container = await new PostgreSqlContainer("postgres:17-alpine").start();
   const url = container.getConnectionUri();
   const { db, close } = createDb(url);
-  await runMigrations(db);
+  await runMigrations(db, MIGRATIONS);
   await close();
   return {
     url,
