@@ -70,11 +70,16 @@ async function serverItems(server: TestServer, email: string) {
   return items;
 }
 
-function stubPorts(env: { failWrites: boolean; skewMs: number }) {
+type Net = { failWrites: boolean; skewMs: number; hold: Promise<void> | null; held: number };
+
+function stubPorts(env: Net) {
   return {
-    fetch: (input: RequestInfo | URL, init?: RequestInit) => {
-      if (env.failWrites && init?.method === "POST" && String(input).includes("/items")) {
-        return Promise.reject(new TypeError("Failed to fetch"));
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      const write = init?.method === "POST" && String(input).includes("/items");
+      if (env.failWrites && write) throw new TypeError("Failed to fetch");
+      if (env.hold && write) {
+        env.held += 1;
+        await env.hold;
       }
       return fetch(input, init);
     },
@@ -93,7 +98,7 @@ function stubPorts(env: { failWrites: boolean; skewMs: number }) {
 }
 
 async function setup(env: Env, email: string | null) {
-  const net = { failWrites: false, skewMs: 0 };
+  const net: Net = { failWrites: false, skewMs: 0, hold: null, held: 0 };
   const ports = stubPorts(net);
   const storage = await openStorage({
     local: fakeStorageArea({ serverUrl: env.server.url }),
@@ -436,6 +441,33 @@ describe("inline sessions and saving", () => {
     const confirm = () => c.handle({ type: "inlineSave", nonce, decision: "confirm" }, fromTab());
     expect(await Promise.all([confirm(), confirm()])).toEqual([OK, OK]);
     expect(await serverItems(env.server, email)).toHaveLength(1);
+  });
+
+  test("a newer banner's confirm during an older banner's write saves its own submit", async () => {
+    const email = await register(env.server);
+    const { c, net } = await setup(env, email);
+    let release: () => void = () => {};
+    net.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await c.handleContent({ type: "submitted", username: "first", password: "first-pw-1" }, frame());
+    const first = await open(c, "save");
+    if (!first) throw new Error("expected a save session");
+    const firstConfirm = c.handle({ type: "inlineSave", nonce: first, decision: "confirm" }, fromTab());
+    await vi.waitFor(() => expect(net.held).toBe(1));
+    await c.handleContent({ type: "submitted", username: "second", password: "second-pw-1" }, frame());
+    const second = await open(c, "save");
+    if (!second) throw new Error("expected a second save session");
+    const secondConfirm = c.handle(
+      { type: "inlineSave", nonce: second, decision: "confirm" },
+      fromTab(),
+    );
+    net.hold = null;
+    release();
+    expect(await firstConfirm).toEqual(OK);
+    expect(await secondConfirm).toEqual(OK);
+    const usernames = (await serverItems(env.server, email)).map((i) => i.payload.login.username);
+    expect(usernames.sort()).toEqual(["first", "second"]);
   });
 
   test("«Использовать» again after a failed fill reuses the tab's draft", async () => {

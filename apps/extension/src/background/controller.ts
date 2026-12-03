@@ -169,8 +169,8 @@ export class ExtensionController {
   #effects: Promise<void> = Promise.resolve();
   /** Inline sessions and per-tab memory; dropped whenever the vault leaves `unlocked`. */
   readonly #tabs: TabMemory;
-  /** The save being written per tab; a second confirm (double click) gets the same answer. */
-  readonly #saving = new Map<number, Promise<unknown>>();
+  /** The save being written per banner session; a second confirm (double click) gets the same answer. */
+  readonly #saving = new Map<string, Promise<unknown>>();
 
   private constructor(storage: ExtensionStorage, ports: ControllerPorts) {
     this.#storage = storage;
@@ -563,10 +563,10 @@ export class ExtensionController {
 
   /**
    * The banner's own pending submit is written, however long the banner has been open. A failed
-   * write keeps it so the banner can retry; while one write runs, any decision gets its answer.
+   * write keeps it so the banner can retry; while this banner's write runs, any decision of the same banner gets its answer.
    */
   async #inlineSave(s: InlineSession, decision: "confirm" | "dismiss"): Promise<unknown> {
-    const running = this.#saving.get(s.tabId);
+    const running = this.#saving.get(s.nonce);
     if (running) return running;
     if (decision === "dismiss") {
       if (s.pending) this.#tabs.dropPending(s.tabId, s.pending);
@@ -574,9 +574,9 @@ export class ExtensionController {
       return OK;
     }
     const run = this.#confirmSave(s).finally(() => {
-      if (this.#saving.get(s.tabId) === run) this.#saving.delete(s.tabId);
+      if (this.#saving.get(s.nonce) === run) this.#saving.delete(s.nonce);
     });
-    this.#saving.set(s.tabId, run);
+    this.#saving.set(s.nonce, run);
     return run;
   }
 
