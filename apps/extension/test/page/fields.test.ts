@@ -119,6 +119,12 @@ test("type=email counts without hints", () => {
 });
 
 describe("classify and new page functions", () => {
+  test("a placeholder mentioning the old password does not make a new field current", () => {
+    document.body.innerHTML = `<form><input type="email" name="email">
+      <input type="password" name="password" placeholder="Must differ from your old password">
+      <input type="password" name="confirm"></form>`;
+    expect(classify(document).map((f) => f.kind)).toEqual(["username", "newPassword", "newPassword"]);
+  });
   test("registration form: two new-password inputs, no current password", () => {
     document.body.innerHTML = `<form><input type="email" name="email">
       <input type="password" name="password" autocomplete="new-password">

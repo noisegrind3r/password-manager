@@ -145,7 +145,8 @@ export type FieldKind = "username" | "password" | "newPassword" | "otp";
 
 const MAX_CLASSIFIED = 20;
 
-/** `current…` or `old…` at the start of a word of name/id/placeholder: the password in use. */
+/** `current…` or `old…` at the start of a word of name/id: the password in use. Placeholders are
+ *  prose ("must differ from your old password") and are not trusted for this. */
 const CURRENT_HINT = /(?:^|[^a-z])(?:current|old)/;
 const NEW_HINTS = ["new", "confirm", "register", "signup"];
 
@@ -154,8 +155,8 @@ export function isNewPassword(el: HTMLInputElement): boolean {
   const t = tokens(el);
   if (t.includes("new-password")) return true;
   if (t.includes("current-password")) return false;
+  if (CURRENT_HINT.test(`${el.name} ${el.id}`.toLowerCase())) return false;
   const h = hints(el);
-  if (CURRENT_HINT.test(h)) return false;
   if (NEW_HINTS.some((word) => h.includes(word))) return true;
   if (!el.form) return false;
   const all = el.form.querySelectorAll("input[type=password]");
