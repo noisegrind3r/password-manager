@@ -179,7 +179,7 @@ export class VaultStore {
     if (result.status === "ok") {
       this.#replaceOpenSession();
       this.#cache?.clear(); // a new token: the cache must never outlive its account
-      this.#tokens.set(result.sessionToken);
+      this.#adoptToken(result.sessionToken);
       await this.#open(result.encKey, result.sessionToken);
       return { status: "ok" };
     }
@@ -224,7 +224,7 @@ export class VaultStore {
     }
     this.#replaceOpenSession();
     this.#cache?.clear();
-    this.#tokens.set(token);
+    this.#adoptToken(token);
     await this.#open(encKey, token);
   }
 
@@ -1007,6 +1007,14 @@ export class VaultStore {
     this.#saveCache(session);
     this.#publish();
     return true;
+  }
+
+  /** Stores a fresh sign-in's token and revokes the stored one it replaces (best effort). */
+  #adoptToken(token: string): void {
+    const previous = this.#tokens.get();
+    this.#tokens.set(token);
+    // auth.logout never throws and clears the stored token only if it still is `previous`
+    if (previous !== null && previous !== token) void this.auth.logout(previous);
   }
 
   /** Closes a live session before a new sign-in and publishes locked, so no stale plaintext stays. */

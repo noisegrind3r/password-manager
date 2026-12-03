@@ -1,5 +1,5 @@
 import { deriveLoginKeys, toBase64, unlockAccount } from "@pm/crypto";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   createApiClient,
   memoryTokenStore,
@@ -407,5 +407,40 @@ describe("F15: settings written during a sync", () => {
     expect(unlocked(a.store).settings).toEqual({ defaultUriMatch: "host", lockTimeoutMinutes: 30 });
     await a.store.sync();
     expect(unlocked(a.store).settings).toEqual({ defaultUriMatch: "host", lockTimeoutMinutes: 30 });
+  });
+});
+
+describe("a sign-in over a stored token", () => {
+  test("a password sign-in revokes the token it replaces", async () => {
+    const a = await signedInClient(env);
+    const old = a.tokens.get();
+    if (!old) throw new Error("expected a stored token");
+    a.store.lock();
+    expect((await a.store.signIn(a.email, a.password, DEVICE)).status).toBe("ok");
+    const current = a.tokens.get();
+    expect(current).not.toBe(old);
+    await vi.waitFor(async () => expect(await isRevoked(old)).toBe(true));
+    expect(await isRevoked(current ?? "")).toBe(false);
+  });
+
+  test("a two-factor sign-in revokes the token it replaces", async () => {
+    const user = await totpUser();
+    const client = makeClient(env);
+    const signIn = async () => {
+      const result = await client.store.signIn(user.email, user.password, DEVICE);
+      if (result.status !== "two_factor_required") throw new Error("expected 2FA");
+      await client.store.completeTwoFactor(result.challengeToken, {
+        method: "totp",
+        code: await currentCode(user.secret, env.serverClock),
+      });
+    };
+    await signIn();
+    const old = client.tokens.get();
+    if (!old) throw new Error("expected a stored token");
+    client.store.lock();
+    env.serverClock.now += 30_000; // a TOTP code is accepted once
+    await signIn();
+    expect(client.tokens.get()).not.toBe(old);
+    await vi.waitFor(async () => expect(await isRevoked(old)).toBe(true));
   });
 });
