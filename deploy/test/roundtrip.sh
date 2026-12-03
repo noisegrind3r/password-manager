@@ -45,9 +45,19 @@ step "configure"
 if "$deploy/init.sh" "$env_file" 2>/dev/null; then fail "init.sh overwrote an existing .env"; fi
 set_env PM_DOMAIN localhost
 set_env ACME_EMAIL ci@example.test
+set_env BACKUP_REMOTE /backups
+set_env BACKUP_KEEP_DAILY 2
+set_env BACKUP_PING_URL http://ping:8080/hc
 
 step "build and start"
 c build
+c run --rm --no-deps -T backup keygen >"$tmp/age.key" 2>/dev/null
+recipient=$(sed -n 's/^# public key: //p' "$tmp/age.key")
+[ -n "$recipient" ] || fail "keygen printed no public key"
+set_env AGE_RECIPIENT "$recipient"
+if c run --rm --no-deps -T -e AGE_RECIPIENT=age1notakey backup cron 2>/dev/null; then
+  fail "the backup container started with an invalid age recipient"
+fi
 c up -d --wait
 c run --rm -T server node dist/cli.js migrate
 wait_ca
@@ -63,5 +73,30 @@ grep -q '<div id="root">' "$tmp/index.html" || fail "/ is not the SPA"
 curl_ "$url/vault/anything" | cmp -s - "$tmp/index.html" || fail "SPA fallback"
 pg_port=$(c port postgres 5432 2>/dev/null || true)
 [[ ! "$pg_port" =~ :[1-9][0-9]*$ ]] || fail "postgres publishes a port ($pg_port)"
+
+step "backup"
+requests() { c exec -T ping cat /tmp/requests 2>/dev/null || true; }
+archives() { c exec -T backup sh -c "ls /backups/$1 2>/dev/null | grep -c '^pm-.*\.tar\.age$' || true"; }
+# a Sunday that is also the 1st: verify, daily, weekly and monthly in one run
+# captured, not piped: grep -q closing the pipe early would fail the run under pipefail
+sunday=$(c exec -T -e PM_BACKUP_DOW=7 -e PM_BACKUP_DOM=01 backup pm-backup backup 2>&1)
+grep -q "verify: the restored copy matches" <<<"$sunday" || fail "the Sunday backup did not verify"
+sleep 1 # archive names have one-second resolution
+c exec -T -e PM_BACKUP_DOW=1 -e PM_BACKUP_DOM=02 backup pm-backup backup
+sleep 1
+c exec -T -e PM_BACKUP_DOW=1 -e PM_BACKUP_DOM=02 backup pm-backup backup
+[ "$(archives daily)" = 2 ] || fail "daily keeps $(archives daily) archives, expected 2"
+[ "$(archives weekly)" = 1 ] || fail "weekly holds $(archives weekly) archives, expected 1"
+[ "$(archives monthly)" = 1 ] || fail "monthly holds $(archives monthly) archives, expected 1"
+reqs=$(requests)
+[ "$(grep -cx 'GET /hc' <<<"$reqs")" = 3 ] || fail "expected 3 success pings"
+
+step "a failed backup is reported and keeps the rotation window"
+if c exec -T -e BACKUP_REMOTE=missing-remote:x backup pm-backup backup 2>/dev/null; then
+  fail "a backup to a missing remote succeeded"
+fi
+reqs=$(requests)
+grep -qx 'POST /hc/fail' <<<"$reqs" || fail "no failure ping"
+[ "$(archives daily)" = 2 ] || fail "a failed backup changed the daily tier"
 
 echo "roundtrip: ok"

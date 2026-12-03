@@ -72,8 +72,36 @@ services:
       timeout: 5s
       retries: 12
 
+  backup:
+    <<: *hardening
+    build: { context: ./backup }
+    environment:
+      PGHOST: postgres
+      PGUSER: pm
+      PGDATABASE: pm
+      PGPASSWORD: ${POSTGRES_PASSWORD:?run init.sh}
+      AGE_RECIPIENT: ${AGE_RECIPIENT:-}
+      BACKUP_REMOTE: ${BACKUP_REMOTE:-}
+      BACKUP_SCHEDULE: ${BACKUP_SCHEDULE:-0 3 * * *}
+      BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-7}
+      BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-4}
+      BACKUP_KEEP_MONTHLY: ${BACKUP_KEEP_MONTHLY:-6}
+      BACKUP_PING_URL: ${BACKUP_PING_URL:-}
+    # rclone remotes are configured through RCLONE_CONFIG_* variables in this optional file
+    env_file:
+      - path: ./rclone.env
+        required: false
+    volumes:
+      - ${PM_ENV_FILE:-./.env}:/config/.env:ro
+    tmpfs:
+      - /tmp
+      - /work:size=${BACKUP_TMPFS_SIZE:-1g},uid=10001,gid=10001,mode=0700
+    networks: [internal, egress]
+    depends_on: { postgres: { condition: service_healthy } }
+
 networks:
   edge: {}
+  egress: {}
   internal: { internal: true }
 
 volumes:

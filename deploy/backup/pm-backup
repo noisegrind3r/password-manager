@@ -1,0 +1,36 @@
+#!/bin/sh
+# Entry point of the backup container.
+set -eu
+lib=/usr/local/lib/pm-backup
+# shellcheck disable=SC1091
+. "$lib/lib.sh"
+cmd=${1:-cron}
+[ $# -eq 0 ] || shift
+case $cmd in
+  cron)
+    require_env AGE_RECIPIENT BACKUP_REMOTE
+    printf '' | age -r "$AGE_RECIPIENT" >/dev/null 2>&1 || die "config: AGE_RECIPIENT is not a valid age public key"
+    schedule=${BACKUP_SCHEDULE:-0 3 * * *}
+    printf '%s /usr/local/bin/pm-backup backup\n' "$schedule" >/tmp/crontab
+    log "cron: schedule '$schedule' (UTC), target $BACKUP_REMOTE"
+    exec /usr/bin/supercronic -quiet /tmp/crontab
+    ;;
+  backup | verify)
+    logfile=$(mktemp /tmp/pm-backup-log.XXXXXX)
+    if "$lib/backup.sh" "$cmd" 2>"$logfile"; then
+      cat "$logfile" >&2
+      ping ok
+      rm -f "$logfile"
+    else
+      status=$?
+      cat "$logfile" >&2
+      ping fail "$logfile"
+      rm -f "$logfile"
+      exit "$status"
+    fi
+    ;;
+  restore-env) exec "$lib/restore.sh" env "$@" ;;
+  restore) exec "$lib/restore.sh" db "$@" ;;
+  keygen) exec age-keygen ;;
+  *) die "usage: pm-backup cron|backup|verify|restore <archive> <identity>|restore-env <archive> <identity>|keygen" ;;
+esac
