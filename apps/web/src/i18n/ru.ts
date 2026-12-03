@@ -109,6 +109,9 @@ export const ru = {
   "transfer.export.mismatch": "Пароли не совпадают",
   "transfer.export.download": "Скачать",
   "transfer.export.verifyFailed": "Не удалось проверить файл экспорта",
+  "transfer.export.corrupt":
+    "Повреждённых записей: {count}. Их не удалось расшифровать, поэтому в файл они не попадут.",
+  "transfer.export.corruptAccept": "Понятно, экспортировать без них",
   "transfer.export.plain": "Открытый экспорт",
   "transfer.export.plain.csv": "CSV (LastPass)",
   "transfer.export.plain.json": "JSON",

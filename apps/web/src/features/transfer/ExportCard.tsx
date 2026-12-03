@@ -1,4 +1,4 @@
-import { Button, ConfirmDialog, PasswordField, SelectField, useToast } from "@pm/ui";
+import { Button, Checkbox, ConfirmDialog, PasswordField, SelectField, useToast } from "@pm/ui";
 import { openPmExport, sealPmExport, toLastPassCsv, toPlainJson } from "@pm/vault";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n/t";
@@ -8,6 +8,7 @@ import { StrengthMeter, useStrength } from "../auth/StrengthMeter";
 import { ReauthCancelledError, useReauth } from "../settings/reauth";
 import { downloadText, exportFileName } from "./download";
 import { MAX_IMPORT_FILE_BYTES } from "./import-limits";
+import { unexportableCount } from "./unexportable";
 
 const MIN_LENGTH = 12;
 
@@ -26,6 +27,7 @@ export function ExportCard() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [plainError, setPlainError] = useState<string | null>(null);
   const [tooLarge, setTooLarge] = useState(false);
+  const [acceptLoss, setAcceptLoss] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -37,9 +39,12 @@ export function ExportCard() {
 
   if (snapshot.state !== "unlocked") return null;
   const online = snapshot.online;
+  const corrupt = unexportableCount(snapshot.items);
+  const blocked = corrupt > 0 && !acceptLoss;
   const mismatch = repeat !== "" && repeat !== password;
   const canSubmit =
     online &&
+    !blocked &&
     password.length >= MIN_LENGTH &&
     strength.score !== null &&
     strength.score >= 3 &&
@@ -116,6 +121,16 @@ export function ExportCard() {
 
   return (
     <div className="flex max-w-xl flex-col gap-6">
+      {corrupt > 0 ? (
+        <div role="alert" className="flex flex-col gap-2 text-sm">
+          <p>{t("transfer.export.corrupt", { count: corrupt })}</p>
+          <Checkbox
+            label={t("transfer.export.corruptAccept")}
+            checked={acceptLoss}
+            onCheckedChange={setAcceptLoss}
+          />
+        </div>
+      ) : null}
       <section aria-labelledby="export-encrypted" className="flex flex-col gap-3">
         <h3 id="export-encrypted" className="font-medium">
           {t("transfer.export.encrypted")}
@@ -180,7 +195,7 @@ export function ExportCard() {
           ]}
         />
         <div>
-          <Button disabled={!online} onClick={() => setConfirmOpen(true)}>
+          <Button disabled={!online || blocked} onClick={() => setConfirmOpen(true)}>
             {t("transfer.export.download")}
           </Button>
         </div>
