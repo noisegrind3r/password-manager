@@ -10,6 +10,7 @@ case $cmd in
   cron)
     require_env AGE_RECIPIENT BACKUP_REMOTE
     printf '' | age -r "$AGE_RECIPIENT" >/dev/null 2>&1 || die "config: AGE_RECIPIENT is not a valid age public key"
+    require_config_env # fail at start, not at the first scheduled run
     schedule=${BACKUP_SCHEDULE:-0 3 * * *}
     printf '%s /usr/local/bin/pm-backup backup\n' "$schedule" >/tmp/crontab
     log "cron: schedule '$schedule' (UTC), target $BACKUP_REMOTE"
@@ -32,5 +33,5 @@ case $cmd in
   restore-env) exec "$lib/restore.sh" env "$@" ;;
   restore) exec "$lib/restore.sh" db "$@" ;;
   keygen) exec age-keygen ;;
-  *) die "usage: pm-backup cron|backup|verify|restore <archive> <identity>|restore-env <archive> <identity>|keygen" ;;
+  *) die "usage: pm-backup cron|backup|verify|restore <archive> <identity|->|restore-env <archive> <identity|->|keygen" ;;
 esac

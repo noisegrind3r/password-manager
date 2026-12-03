@@ -31,13 +31,22 @@ done
 [ $# -eq 2 ] || usage
 [ -f "$1" ] || die "no such archive: $1"
 [ -f "$2" ] || die "no such identity file: $2"
+# checked here: an unreadable key must not be reported as a wrong identity
+[ -r "$2" ] || die "cannot read the identity file $2"
+identity=$2
 
+# The key reaches the container on stdin and is never widened on disk. The archive (ciphertext
+# only) is copied into a world-readable staging directory, because uid 10001 in the container
+# cannot read the operator's own files or directories on Linux.
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+trap 'exit 1' INT TERM HUP
+chmod 0755 "$stage"
+cp "$1" "$stage/archive.tar.age"
+chmod 0644 "$stage/archive.tar.age"
 # docker needs a host path it can mount; Git Bash's pwd -W gives the Windows form
-host_dir() { (cd "$(dirname "$1")" && { pwd -W 2>/dev/null || pwd; }); }
-archive_dir=$(host_dir "$1")
-identity_dir=$(host_dir "$2")
-archive="/in/archive/$(basename "$1")"
-identity="/in/identity/$(basename "$2")"
+stage_dir=$(cd "$stage" && { pwd -W 2>/dev/null || pwd; })
+archive=/in/archive.tar.age
 
 umask 077
 # Writes the archived .env to $restored only if the command succeeded (a pipeline would hide
@@ -46,15 +55,21 @@ save_env() {
   partial="$restored.partial"
   if ! "$@" >"$partial"; then
     rm -f "$partial"
-    die "could not decrypt the archive (wrong identity?); nothing was changed"
+    die "could not decrypt the archive: wrong identity, or a damaged archive; nothing was changed"
   fi
   mv "$partial" "$restored"
+  # the backup container (uid 10001) reads .env through group 10001 once this file becomes .env
+  chmod 640 "$restored"
+  chgrp 10001 "$restored" 2>/dev/null ||
+    echo "restore: run 'sudo chgrp 10001 $(cd "$(dirname "$restored")" && pwd)/$(basename "$restored")' so the backup container can read it as .env" >&2
 }
 
 if [ "$env_only" = 1 ]; then
   docker build -q -t pm-backup-restore "$here/backup" >/dev/null
-  save_env docker run --rm -v "$archive_dir:/in/archive:ro" -v "$identity_dir:/in/identity:ro" \
-    pm-backup-restore restore-env "$archive" "$identity"
+  # hardened like the compose service: the plaintext dump and .env stay in tmpfs
+  save_env docker run --rm -i --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --tmpfs /tmp --tmpfs /work:uid=10001,gid=10001,mode=0700 \
+    -v "$stage_dir:/in:ro" pm-backup-restore restore-env "$archive" - <"$identity"
   echo "restore: wrote $restored; review it and rename it to .env" >&2
   exit 0
 fi
@@ -66,17 +81,18 @@ if [ "$yes" != 1 ]; then
 fi
 
 run_backup() {
+  # -T: no TTY; stdin stays attached and carries the identity
   # shellcheck disable=SC2086 # compose is a command line on purpose
-  $compose run --rm -T -v "$archive_dir:/in/archive:ro" -v "$identity_dir:/in/identity:ro" backup "$@"
+  $compose run --rm -T -v "$stage_dir:/in:ro" backup "$@"
 }
 
 # decrypt first: a wrong identity must fail before the server is stopped
-save_env run_backup restore-env "$archive" "$identity"
+save_env run_backup restore-env "$archive" - <"$identity"
 # shellcheck disable=SC2086
 $compose stop server
 # shellcheck disable=SC2086
 $compose up -d --wait postgres
-run_backup restore "$archive" "$identity"
+run_backup restore "$archive" - <"$identity"
 # shellcheck disable=SC2086
 $compose up -d server
 

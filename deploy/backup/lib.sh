@@ -15,6 +15,13 @@ require_env() {
   done
 }
 
+# The instance's .env, bind-mounted read-only. On Linux the host file mode applies: uid 10001
+# reads it through group 10001 (mode 640), see docs/operations/install.md.
+require_config_env() {
+  [ -r /config/.env ] || die "config: /config/.env is not readable by uid $(id -u); on the host run" \
+    "'sudo chgrp 10001 deploy/.env && sudo chmod 640 deploy/.env' (or the file PM_ENV_FILE names)"
+}
+
 # psql against database $1: unaligned, tuples only, no psqlrc, stop on the first error.
 q() {
   db=$1

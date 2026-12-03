@@ -8,3 +8,8 @@ test-results/
 playwright-report/
 deploy/.env.restored*
 deploy/rclone.env
+# age keys and encrypted backups never go into git
+*.key
+*.age
+*.age.partial
+pm-backup*.key

@@ -9,3 +9,8 @@ deploy/rclone.env
 .git
 .superpowers
 *.log
+# age keys and encrypted backups never go into an image
+**/*.key
+**/*.age
+**/*.age.partial
+**/pm-backup*.key

@@ -41,7 +41,7 @@ if [ "$mode" = verify ] || [ "$dow" = 7 ]; then
 fi
 if [ "$mode" = verify ]; then exit 0; fi
 
-[ -r /config/.env ] || die "config: /config/.env is not readable"
+require_config_env
 cp /config/.env "$work/env"
 name="pm-$now.tar.age"
 tar -C "$work" -cf "$work/backup.tar" manifest.json db.dump env || die "archive: tar failed"
@@ -63,7 +63,16 @@ prune() {
   case $keep in '' | *[!0-9]* | 0) die "config: keep count for $tier must be a positive integer" ;; esac
   dest="$BACKUP_REMOTE/$tier"
   rclone delete --max-depth 1 --include '*.partial' "$dest" || log "prune: $tier: could not delete partial uploads"
-  old=$(rclone lsf --files-only --max-depth 1 --include 'pm-*.tar.age' "$dest" | sort -r | tail -n +"$((keep + 1))")
+  # listed first, not piped: a failed listing must fail the run and delete nothing.
+  # Exit 3 is rclone's "directory not found": a tier that has no archive yet.
+  if listing=$(rclone lsf --files-only --max-depth 1 --include 'pm-*.tar.age' "$dest"); then
+    :
+  elif [ $? -eq 3 ]; then
+    listing=
+  else
+    die "prune: cannot list $tier"
+  fi
+  old=$(printf '%s\n' "$listing" | sort -r | tail -n +"$((keep + 1))")
   for file in $old; do
     rclone deletefile "$dest/$file" || die "prune: $tier: could not delete $file"
     log "prune: deleted $tier/$file"

@@ -1,5 +1,7 @@
 #!/bin/sh
 # Usage: restore.sh env|db <archive> <identity>
+#   <identity> is a file path, or - to read the age identity from stdin (the host's key file
+#   stays mode 600 and never has to be readable by uid 10001)
 #   env  prints the archived .env on stdout
 #   db   replaces database $PGDATABASE with the archived dump and checks it against the manifest
 set -eu
@@ -10,7 +12,7 @@ mode=$1
 archive=$2
 identity=$3
 [ -r "$archive" ] || die "restore: cannot read $archive"
-[ -r "$identity" ] || die "restore: cannot read $identity"
+[ "$identity" = - ] || [ -r "$identity" ] || die "restore: cannot read the identity file $identity"
 work=$(mktemp -d /work/restore.XXXXXX)
 side=
 cleanup() {
@@ -20,8 +22,14 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
+if [ "$identity" = - ]; then
+  # read stdin once into the tmpfs; every age call below uses this copy
+  (umask 077 && cat >"$work/identity") || die "restore: cannot read the identity from stdin"
+  [ -s "$work/identity" ] || die "restore: no identity on stdin"
+  identity="$work/identity"
+fi
 age -d -i "$identity" -o "$work/backup.tar" "$archive" ||
-  die "restore: age could not decrypt the archive (wrong identity?)"
+  die "restore: could not decrypt the archive: wrong identity, or a damaged archive"
 tar -C "$work" -xf "$work/backup.tar" manifest.json db.dump env ||
   die "restore: the archive is not a pm backup"
 [ "$(jq -r .format "$work/manifest.json")" = 1 ] || die "restore: unsupported manifest format"

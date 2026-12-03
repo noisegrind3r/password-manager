@@ -54,9 +54,16 @@ set_env BACKUP_PING_URL http://ping:8080/hc
 step "build and start"
 c build
 c run --rm --no-deps -T backup keygen >"$tmp/age.key" 2>/dev/null
+chmod 600 "$tmp/age.key" # the operator's key stays private: restore.sh feeds it on stdin
 recipient=$(sed -n 's/^# public key: //p' "$tmp/age.key")
 [ -n "$recipient" ] || fail "keygen printed no public key"
 set_env AGE_RECIPIENT "$recipient"
+# group 10001 lets the backup container read .env on Linux (init.sh prints the hint when it
+# cannot chgrp). Done after the last set_env: sed -i recreates the file with the runner's group.
+if [ "$(uname -s)" = Linux ]; then
+  chgrp 10001 "$env_file" 2>/dev/null || sudo -n chgrp 10001 "$env_file" ||
+    fail "cannot give $env_file to group 10001"
+fi
 if c run --rm --no-deps -T -e AGE_RECIPIENT=age1notakey backup cron 2>/dev/null; then
   fail "the backup container started with an invalid age recipient"
 fi
@@ -118,6 +125,7 @@ c cp "backup:/backups/daily/$archive" "$tmp/$archive"
 
 step "wrong identity"
 c run --rm --no-deps -T backup keygen >"$tmp/other.key" 2>/dev/null
+chmod 600 "$tmp/other.key"
 if "$deploy/restore.sh" --env-only "$tmp/$archive" "$tmp/other.key" 2>/dev/null; then
   fail "restore accepted the wrong identity"
 fi
