@@ -19,7 +19,15 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # also covers @pm/extension: both packages pin the same Playwright (1.65.1)
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(pnpm --filter @pm/web exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      # also covers @pm/extension: both packages pin the same Playwright (1.65.1); with a cache hit
+      # this only installs the system dependencies
       - run: pnpm --filter @pm/web exec playwright install --with-deps chromium
       - run: pnpm audit --prod --audit-level high
       - run: pnpm lint
@@ -33,4 +41,23 @@ jobs:
           path: |
             apps/web/playwright-report
             apps/extension/playwright-report
+          retention-days: 7
+
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: shellcheck deploy/*.sh deploy/test/roundtrip.sh deploy/backup/*.sh deploy/backup/pm-backup
+      - run: pnpm test:deploy
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: deploy-roundtrip-log
+          path: deploy-roundtrip.log
           retention-days: 7
