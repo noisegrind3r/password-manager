@@ -25,12 +25,14 @@ q() {
 # The comparable state of database $1: schema version and exact row counts of every public table.
 db_state() {
   db=$1
-  migrations=$(q "$db" -c 'select count(*) from drizzle.__drizzle_migrations')
-  last_hash=$(q "$db" -c 'select hash from drizzle.__drizzle_migrations order by id desc limit 1')
+  # busybox ash does not carry set -e into $(...): every step must be checked by hand
+  migrations=$(q "$db" -c 'select count(*) from drizzle.__drizzle_migrations') || return 1
+  last_hash=$(q "$db" -c 'select hash from drizzle.__drizzle_migrations order by id desc limit 1') || return 1
+  tables=$(q "$db" -c "select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by 1") || return 1
   counts='{}'
-  for table in $(q "$db" -c "select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by 1"); do
-    n=$(q "$db" -c "select count(*) from public.\"$table\"")
-    counts=$(printf '%s' "$counts" | jq -c --arg t "$table" --argjson n "$n" '. + {($t): $n}')
+  for table in $tables; do
+    n=$(q "$db" -c "select count(*) from public.\"$table\"") || return 1
+    counts=$(printf '%s' "$counts" | jq -c --arg t "$table" --argjson n "$n" '. + {($t): $n}') || return 1
   done
   jq -cn --argjson m "$migrations" --arg h "$last_hash" --argjson c "$counts" \
     '{schema: {migrations: $m, lastHash: $h}, counts: $c}'
@@ -39,7 +41,8 @@ db_state() {
 # Fails (naming every difference) unless database $1 matches the manifest $2. $3 names the step.
 compare_state() {
   expected=$(jq -cS '{schema, counts}' "$2")
-  actual=$(db_state "$1" | jq -cS .)
+  actual=$(db_state "$1") || die "$3: cannot read the database state"
+  actual=$(printf '%s' "$actual" | jq -cS .) || die "$3: cannot read the database state"
   [ "$expected" = "$actual" ] && return 0
   differences=$(jq -rn --argjson e "$expected" --argjson a "$actual" '
     [ (($e.counts + $a.counts) | keys[]) as $t

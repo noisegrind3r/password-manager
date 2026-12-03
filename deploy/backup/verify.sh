@@ -12,6 +12,7 @@ cleanup() {
     log "verify: could not drop $scratch"
 }
 trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
 q postgres -c "create database \"$scratch\"" >/dev/null || die "verify: create database failed"
 pg_restore --no-owner --exit-on-error -d "$scratch" "$dump" || die "verify: pg_restore failed"
 compare_state "$scratch" "$manifest" verify

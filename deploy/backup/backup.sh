@@ -16,15 +16,15 @@ dow=${PM_BACKUP_DOW:-$(date -u +%u)}
 dom=${PM_BACKUP_DOM:-$(date -u +%d)}
 work=$(mktemp -d /work/run.XXXXXX)
 trap 'rm -rf "$work"' EXIT
-trap 'exit 1' INT TERM
+trap 'exit 1' INT TERM HUP
 
 # Dumps with row counts taken before and after; a write in between means retry once.
 STATE=
 attempt=1
 while :; do
-  before=$(db_state "$PGDATABASE")
+  before=$(db_state "$PGDATABASE") || die "dump: cannot read the database state"
   pg_dump -Fc -f "$work/db.dump" "$PGDATABASE" || die "dump: pg_dump failed"
-  after=$(db_state "$PGDATABASE")
+  after=$(db_state "$PGDATABASE") || die "dump: cannot read the database state"
   if [ "$before" = "$after" ]; then
     STATE=$before
     break
