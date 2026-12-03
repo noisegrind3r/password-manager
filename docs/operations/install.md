@@ -24,7 +24,15 @@ git clone <адрес репозитория> password-manager && cd password-ma
 ./init.sh
 ```
 
-`init.sh` создаёт `.env` с новыми секретами (`POSTGRES_PASSWORD`, `SERVER_SECRET`, `TOTP_ENCRYPTION_KEY`) и отказывается перезаписывать существующий файл. Откройте `.env` и задайте:
+`init.sh` создаёт `.env` с новыми секретами (`POSTGRES_PASSWORD`, `SERVER_SECRET`, `TOTP_ENCRYPTION_KEY`) и отказывается перезаписывать существующий файл. Права файла — `640`, группа — `10001`. Контейнер `backup` работает от uid/gid 10001 и читает `.env` (он кладёт копию в каждый архив); на Linux права файла на хосте действуют и внутри контейнера, поэтому читать `.env` он может только через группу. Если `init.sh` запущен не от root, сменить группу он не сможет и напечатает команду, которую нужно выполнить:
+
+```bash
+sudo chgrp 10001 /полный/путь/к/deploy/.env
+```
+
+Проверка: `ls -l .env` показывает `-rw-r-----` и группу `10001`. Без этого контейнер `backup` не стартует с сообщением `config: /config/.env is not readable`, и `update.sh` тоже останавливается на бэкапе.
+
+Откройте `.env` и задайте:
 
 - `PM_DOMAIN` — домен инстанса;
 - `ACME_EMAIL` — email для Let's Encrypt (обязателен);
@@ -39,7 +47,7 @@ git clone <адрес репозитория> password-manager && cd password-ma
 cp rclone.env.example rclone.env
 ```
 
-Отредактируйте `rclone.env` по образцу в файле и укажите `BACKUP_REMOTE=<remote>:<путь>` в `.env`. Файл читает только контейнер `backup`.
+Отредактируйте `rclone.env` по образцу в файле и укажите `BACKUP_REMOTE=<remote>:<путь>` в `.env`. Файл читает только контейнер `backup`. Ключи и пароли хранилища держите только в `rclone.env`, никогда не вписывайте их в `BACKUP_REMOTE` (строкой вида `:s3,access_key_id=…:`): текст ошибок rclone с этим значением попадает в лог и в тело ping об ошибке.
 
 **Локальный каталог.** Если `BACKUP_REMOTE` — путь вроде `/backups`, добавьте том в файл `deploy/docker-compose.override.yml`:
 
@@ -100,7 +108,7 @@ docker compose logs backup
 
 `BACKUP_PING_URL` — адрес в стиле healthchecks.io: при успехе выполняется GET на этот URL, при ошибке — POST на `<url>/fail` с последними строками лога. Ошибка самого ping бэкап не прерывает. Настройте в сервисе мониторинга проверку «раз в сутки с запасом» (например, период 1 день и допуск несколько часов): отсутствие успешного ping тоже должно поднимать тревогу.
 
-Контейнер `backup` отказывается стартовать, если `AGE_RECIPIENT` или `BACKUP_REMOTE` пусты или ключ не является публичным ключом `age`. Если `backup` в `docker compose ps` постоянно перезапускается, в `.env` ошибка: читайте `docker compose logs backup`.
+Контейнер `backup` отказывается стартовать, если `AGE_RECIPIENT` или `BACKUP_REMOTE` пусты, ключ не является публичным ключом `age` или `.env` ему не читается (см. шаг 3). Если `backup` в `docker compose ps` постоянно перезапускается, в `.env` ошибка: читайте `docker compose logs backup`.
 
 Расписание задаёт `BACKUP_SCHEDULE` в UTC (по умолчанию `0 3 * * *`). По умолчанию хранится 7 ежедневных, 4 еженедельных и 6 ежемесячных архивов (`BACKUP_KEEP_DAILY`, `BACKUP_KEEP_WEEKLY`, `BACKUP_KEEP_MONTHLY`).
 
